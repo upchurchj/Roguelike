@@ -13,7 +13,7 @@ read KEY_PASSWORD
 stty echo
 echo
 
-/data/data/com.termux/files/home/gradle-8.6/bin/gradle assembleRelease \
+./gradlew assembleRelease \
   -PKEYSTORE_PASSWORD="$KEYSTORE_PASSWORD" \
   -PKEY_PASSWORD="$KEY_PASSWORD"
 

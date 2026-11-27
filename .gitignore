@@ -3,42 +3,42 @@ build/
 .gradle/
 *.apk
 *.idsig
+local.properties
+android-sdk/
+
+# Gradle/Java cruft
+*.class
+bin/
+gen/
+out/
+
+# Signing material — never in a repo
+*.jks
+*.keystore
+keystore.properties
+
+# Scratch & backup artifacts
+*.tmp
+*.replaced
+*.bak
+scan_report.json
+patch_*.sh
+
+# Logs
+*.log
+logcat_capture.txt
+logcat_output.txt
+
+# Python
+*.pyc
+
+# One-off tooling scripts, kept local
+code_review*.py
+phi3_*.py
+phi3_test.py
 
 # IDE and system
 *.swp
 *.swo
 *~
 .DS_Store
-
-# Local config
-local.properties
-android-sdk/
-
-# Backup files
-*.bak
-
-# Logs
-build.log
-logcat_capture.txt
-
-# Python
-*.pyc
-knightlight.jks
-logcat_output.txt
-logcat_capture.txt
-*.log
-patch_*.sh
-
-# Signing material — never in a repo
-*.keystore
-keystore.properties
-
-# Scratch & backup artifacts
-scan_report.json
-*.tmp
-*.replaced
-
-# One-off tooling scripts, kept local
-code_review*.py
-phi3_*.py
-phi3_test.py
