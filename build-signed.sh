@@ -18,4 +18,4 @@ echo
   -PKEY_PASSWORD="$KEY_PASSWORD"
 
 echo
-echo "✓ Build complete. APK: build/outputs/apk/release/app-release.apk"
+echo "✓ Build complete. APK: build/outputs/apk/release/roguelike-game-release.apk"
