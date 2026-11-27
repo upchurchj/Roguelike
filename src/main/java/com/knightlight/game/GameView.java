@@ -18,7 +18,8 @@ public class GameView extends View {
     private GameListener listener;
     private Rect btnUp, btnDown, btnLeft, btnRight, btnQuit;
     private Paint overlayPaint, gameOverTextPaint, buttonLabelPaint, emojiPaint;
-    
+    private final Rect emojiBoundsRect = new Rect(); // reused; no per-frame allocation
+
     // Synchronized access to button press state
     private final Object buttonLock = new Object();
     private boolean btnUpPressed = false, btnDownPressed = false, btnLeftPressed = false, btnRightPressed = false;
@@ -26,7 +27,7 @@ public class GameView extends View {
     public interface GameListener {
         void onGameOver(Game.GameState state);
         void onQuitRequested();
-    void onEncounter(Enemy enemy);
+        void onEncounter(Enemy enemy);
     }
 
     public GameView(Context context) {
@@ -41,48 +42,51 @@ public class GameView extends View {
         initPaints();
         initButtons();
     }
+
     private void initPaints() {
         tileWallPaint = new Paint();
         tileWallPaint.setColor(Color.parseColor("#1a1a1a"));
         tileWallPaint.setStyle(Paint.Style.FILL);
-        
+
         tileFloorPaint = new Paint();
         tileFloorPaint.setColor(Color.parseColor("#333333"));
         tileFloorPaint.setStyle(Paint.Style.FILL);
-        
+
         tileGoldPaint = new Paint();
         tileGoldPaint.setColor(Color.parseColor("#FFD700"));
         tileGoldPaint.setStyle(Paint.Style.FILL);
-        
+
         playerPaint = new Paint();
         playerPaint.setColor(Color.parseColor("#00FF00"));
         playerPaint.setStyle(Paint.Style.FILL);
-        
+
         enemyPaint = new Paint();
         enemyPaint.setColor(Color.parseColor("#FF0000"));
         enemyPaint.setStyle(Paint.Style.FILL);
-        
+
         textPaint = new Paint();
+        textPaint.setColor(Color.WHITE);
+        textPaint.setTextSize(36);
+
         emojiPaint = new Paint();
-                emojiPaint.setTextSize(tileSize * 0.8f);
-        
+        emojiPaint.setTextAlign(Paint.Align.CENTER);
+
         buttonPaint = new Paint();
-                emojiPaint.setTextAlign(Paint.Align.CENTER);
         buttonPaint.setColor(Color.parseColor("#00FF00"));
         buttonPaint.setStyle(Paint.Style.FILL);
-        
+
         buttonPressPaint = new Paint();
         buttonPressPaint.setColor(Color.parseColor("#00AA00"));
         buttonPressPaint.setStyle(Paint.Style.FILL);
-        
+
         overlayPaint = new Paint();
         overlayPaint.setColor(Color.argb(200, 0, 0, 0));
-        
+
         gameOverTextPaint = new Paint();
         gameOverTextPaint.setColor(Color.WHITE);
         gameOverTextPaint.setTextSize(64);
         gameOverTextPaint.setTextAlign(Paint.Align.CENTER);
-        
+
         buttonLabelPaint = new Paint();
         buttonLabelPaint.setColor(Color.BLACK);
         buttonLabelPaint.setTextSize(20);
@@ -109,12 +113,12 @@ public class GameView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        
+
         if (game == null) {
             Log.w("GameView", "Game is null in onDraw");
             return;
         }
-        
+
         int width = getWidth(), height = getHeight();
         int gameAreaHeight = (int) (height * 0.75);
         int buttonAreaHeight = height - gameAreaHeight;
@@ -142,7 +146,7 @@ public class GameView extends View {
         for (int y = 0; y < dungeon.getHeight(); y++) {
             for (int x = 0; x < dungeon.getWidth(); x++) {
                 float left = x * tileSize, top = y * tileSize, right = left + tileSize, bottom = top + tileSize;
-                
+
                 // Cache getTile result to avoid redundant calls
                 char tile = dungeon.getTile(x, y);
                 Paint tilePaint;
@@ -164,45 +168,49 @@ public class GameView extends View {
             Log.w("GameView", "Player is null in drawPlayer");
             return;
         }
-        
+
         float x = player.getX() * tileSize + tileSize / 2;
         float y = player.getY() * tileSize + tileSize / 2;
         canvas.drawCircle(x, y, tileSize * 0.35f, playerPaint);
     }
 
     private static final float ENEMY_RADIUS = 0.35f;
-    private static final float EMOJI_OFFSET = 0.2f;
     private static final float EMOJI_TEXT_SIZE_SCALE = 0.4f;
+
     private void drawEnemies(Canvas canvas) {
         List<Enemy> enemies = game.getEnemies();
         if (enemies == null) {
             Log.w("GameView", "Enemies list is null in drawEnemies");
             return;
         }
+
+        // Emoji size depends on tileSize, which is only known once the view is laid out
+        emojiPaint.setTextSize(tileSize * EMOJI_TEXT_SIZE_SCALE);
+
         for (Enemy enemy : enemies) {
             if (enemy == null) continue;
-            
+
             float x = enemy.getX() * tileSize + tileSize / 2;
             float y = enemy.getY() * tileSize + tileSize / 2;
-            
+
             if (!enemy.isDead()) {
                 canvas.drawCircle(x, y, tileSize * ENEMY_RADIUS, enemyPaint);
-            } else {
             }
-                        // Draw skull emoji centered in tile
-                        Rect bounds = new Rect();
-                        emojiPaint.getTextBounds("☠️", 0, 1, bounds);
-                        float emojiY = y + (tileSize - (bounds.height())) / 2;
-                        canvas.drawText("☠️", x, emojiY, emojiPaint);
+
+            // Draw skull emoji centered in tile (reuse pre-allocated bounds Rect)
+            emojiPaint.getTextBounds("☠️", 0, 1, emojiBoundsRect);
+            float emojiY = y + (tileSize - emojiBoundsRect.height()) / 2;
+            canvas.drawText("☠️", x, emojiY, emojiPaint);
         }
-                canvas.drawText("☠️", x, y + tileSize * 0.15f, emojiPaint);
+    }
+
     private void drawStatus(Canvas canvas, int gameAreaHeight) {
         Player player = game.getPlayer();
         if (player == null) {
             Log.w("GameView", "Player is null in drawStatus");
             return;
         }
-        
+
         String status = String.format("HP: %d/%d | Gold: %d | Turn: %d",
                 player.getCurrentHealth(),
                 player.getMaxHealth(),
@@ -249,7 +257,7 @@ public class GameView extends View {
     public boolean onTouchEvent(MotionEvent event) {
         int action = event.getAction();
         float x = event.getX(), y = event.getY();
-        
+
         switch (action) {
             case MotionEvent.ACTION_DOWN:
                 handleButtonPress(x, y);
@@ -258,7 +266,7 @@ public class GameView extends View {
                 handleButtonRelease();
                 break;
         }
-        
+
         invalidate();
         return true;
     }
@@ -309,6 +317,7 @@ public class GameView extends View {
             listener.onGameOver(state);
         }
     }
+
     private void handleButtonRelease() {
         synchronized (buttonLock) {
             btnUpPressed = false;

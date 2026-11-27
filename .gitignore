@@ -28,3 +28,17 @@ logcat_output.txt
 logcat_capture.txt
 *.log
 patch_*.sh
+
+# Signing material — never in a repo
+*.keystore
+keystore.properties
+
+# Scratch & backup artifacts
+scan_report.json
+*.tmp
+*.replaced
+
+# One-off tooling scripts, kept local
+code_review*.py
+phi3_*.py
+phi3_test.py

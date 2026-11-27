@@ -1,11 +1,11 @@
 package com.knightlight.game;
-import java.io.Serializable;
 
+import java.io.Serializable;
 import android.util.Log;
 
 public class Enemy implements Serializable {
     private static final long serialVersionUID = 1L;
-    
+
     private int x;
     private int y;
     private int health;
@@ -17,12 +17,27 @@ public class Enemy implements Serializable {
     private final int enemyId;
     private boolean isDead;
 
+    // Identity and RPG stats
+    private String name;
+    private int level;
+    private int defense;
+    private int experienceReward;
+
     public Enemy(int x, int y, int health, int attackPower, Dungeon dungeon) {
+        this("Monster", 1, x, y, health, attackPower, 1, 20, dungeon);
+    }
+
+    public Enemy(String name, int level, int x, int y, int health, int attackPower,
+                 int defense, int experienceReward, Dungeon dungeon) {
+        this.name = (name == null || name.trim().isEmpty()) ? "Monster" : name.trim();
+        this.level = Math.max(1, level);
         this.x = x;
         this.y = y;
         this.health = health;
         this.maxHealth = health;
         this.attackPower = attackPower;
+        this.defense = Math.max(0, defense);
+        this.experienceReward = Math.max(0, experienceReward);
         this.dungeon = dungeon;
         this.boss = false;
         this.enemyId = nextId++;
@@ -41,8 +56,19 @@ public class Enemy implements Serializable {
     public synchronized boolean isDead() { return isDead; }
     public synchronized void setDead(boolean dead) { this.isDead = dead; }
 
+    public synchronized String getName() { return name; }
+    public synchronized void setName(String newName) {
+        if (newName != null && !newName.trim().isEmpty()) this.name = newName.trim();
+    }
+    public synchronized int getLevel() { return level; }
+    public synchronized void setLevel(int newLevel) { if (newLevel >= 1) this.level = newLevel; }
+    public synchronized int getDefense() { return defense; }
+    public synchronized void setDefense(int def) { this.defense = Math.max(0, def); }
+    public synchronized int getExperienceReward() { return experienceReward; }
+    public synchronized void setExperienceReward(int xp) { this.experienceReward = Math.max(0, xp); }
+
     public static Enemy createBoss(int x, int y, Dungeon dungeon) {
-        Enemy boss = new Enemy(x, y, 50, 5, dungeon);
+        Enemy boss = new Enemy("Boss", 5, x, y, 50, 5, 3, 100, dungeon);
         boss.boss = true;
         return boss;
     }

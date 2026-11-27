@@ -235,4 +235,13 @@ public class InventorySystem implements Serializable {
                 rings.size(), MAX_RINGS,
                 healthPotions, MAX_POTIONS);
     }
+
+    /** All equipment across every slot type (defensive copy). */
+    public synchronized List<Equipment> getAllEquipment() {
+        List<Equipment> all = new ArrayList<>(weapons.size() + armor.size() + rings.size());
+        all.addAll(weapons);
+        all.addAll(armor);
+        all.addAll(rings);
+        return all;
+    }
 }
