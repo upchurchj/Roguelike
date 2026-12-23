@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-   >
-
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application
-        android:allowBackup="true"
+        android:name=".KnightLightApplication"
+        android:allowBackup="false"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:label="Roguelike Game"
         android:theme="@style/Theme.RoguelikeGame">
 
@@ -20,6 +19,8 @@
         </activity>
 
         <activity android:name=".BattleActivity" android:exported="false" />
+        <activity android:name=".EquipmentActivity" android:exported="false" />
+        <activity android:name=".InventoryActivity" android:exported="false" />
 
     </application>
 

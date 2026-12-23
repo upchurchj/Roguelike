@@ -1,247 +1,382 @@
 package com.knightlight.game;
 
-import android.util.Log;
-
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
- * Thread-safe inventory management system for weapons, armor, rings, and potions.
- * Enforces capacity limits and tracks equipped items.
+ * FIXED: Potion count initialized from GameBalance.PLAYER_INITIAL_POTIONS (3),
+ * not a hardcoded 5. setHealthPotions() added so save-loading SETS the count
+ * instead of stacking on top of the constructor default.
+ *
+ * FIXED: getActiveSetBonuses() groups pieces by SetID (the old first-word-of-name
+ * heuristic never reached 2 pieces because SET items are named "<Type> <SetName>").
+ *
+ * FIXED (Batch 4): artifacts are no longer silently overwritten. When the artifact
+ * slot is occupied the previous artifact is shelved into the backpack if there is
+ * room, otherwise the add is refused (caller queues to pending loot). equip() now
+ * checks backpack capacity before shelving the swapped-out item.
+ *
+ * FIXED: equip()/unequip()/addEquipmentWithAutoEquip() handle artifacts via
+ * ItemType.SLOT_ARTIFACT consistently.
  */
 public class InventorySystem implements Serializable {
-    private static final long serialVersionUID = 1L;
-    private static final String TAG = "InventorySystem";
+    private static final long serialVersionUID = 4L;
 
-    private static final int MAX_WEAPONS = 10;
-    private static final int MAX_ARMOR = 10;
-    private static final int MAX_RINGS = 5;
-    private static final int MAX_POTIONS = 99;
+    private Map<Integer, Equipment> equipmentSlots;
+    private List<Equipment> inventory;
+    private int healthPotions;
+    private int maxItemCapacity;
 
-    private final List<Equipment> weapons = new ArrayList<>();
-    private final List<Equipment> armor = new ArrayList<>();
-    private final List<Equipment> rings = new ArrayList<>();
+    public InventorySystem() {
+        this.equipmentSlots = new HashMap<>();
+        this.inventory = new ArrayList<>();
+        this.healthPotions = GameBalance.PLAYER_INITIAL_POTIONS;
+        this.maxItemCapacity = GameBalance.INVENTORY_CAPACITY;
+    }
 
-    private Equipment equippedWeapon = null;
-    private Equipment equippedArmor = null;
-    private Equipment equippedRing = null;
-
-    private int healthPotions = 0;
+    private boolean isArtifact(Equipment item) {
+        return item != null && item.getType() != null
+            && item.getType().getSlotId() == ItemType.SLOT_ARTIFACT;
+    }
 
     /**
-     * Add equipment to inventory. Returns true if successful, false if full.
+     * Puts an artifact into its slot. If a DIFFERENT artifact already occupies
+     * the slot, that one is shelved to the backpack first; if the backpack is
+     * full the add is refused so no item is ever lost.
      */
-    public synchronized boolean addEquipment(Equipment equipment) {
-        if (equipment == null) {
-            Log.w(TAG, "Attempted to add null equipment");
-            return false;
+    private boolean equipArtifactSafely(Equipment item) {
+        Equipment existing = equipmentSlots.get(ItemType.SLOT_ARTIFACT);
+        if (existing != null && existing != item) {
+            if (inventory.size() >= maxItemCapacity) {
+                android.util.Log.w("InventorySystem",
+                    "⚠️ FULL - cannot shelve artifact " + existing.getName()
+                        + ", refusing " + item.getName());
+                return false;
+            }
+            inventory.add(existing);
+            android.util.Log.d("InventorySystem",
+                "💫 SHELVED artifact " + existing.getName() + " to backpack");
         }
-
-        List<Equipment> targetList = getListForType(equipment.getType());
-        int maxCapacity = getMaxCapacity(equipment.getType());
-
-        if (targetList.size() >= maxCapacity) {
-            Log.w(TAG, "Inventory full for " + equipment.getType());
-            return false;
-        }
-
-        targetList.add(equipment);
-        Log.d(TAG, "Added: " + equipment.getName());
+        equipmentSlots.put(ItemType.SLOT_ARTIFACT, item);
         return true;
     }
 
-    /**
-     * Remove equipment from inventory.
-     */
-    public synchronized boolean removeEquipment(Equipment equipment) {
-        Equipment.Type type = equipment.getType();
-        List<Equipment> targetList = getListForType(type);
+    public boolean addEquipment(Equipment item) {
+        if (item == null) return false;
+        if (isArtifact(item)) {
+            return equipArtifactSafely(item);
+        }
+        if (inventory.size() >= maxItemCapacity) return false;
+        return inventory.add(item);
+    }
 
-        if (targetList.remove(equipment)) {
-            // If equipped item was removed, unequip it
-            if (equipment.equals(equippedWeapon)) {
-                equippedWeapon = null;
-            } else if (equipment.equals(equippedArmor)) {
-                equippedArmor = null;
-            } else if (equipment.equals(equippedRing)) {
-                equippedRing = null;
-            }
-            Log.d(TAG, "Removed: " + equipment.getName());
+    // ==================== AUTO-EQUIP SCORING ====================
+    // Higher score = better item. Deliberately ignores set bonuses: valuing
+    // "the set you almost have" is a build choice, not a stat.
+    public static final double W_ATTACK  = 2.0;
+    public static final double W_DEFENSE = 1.5;
+    public static final double W_HP      = 0.5;
+    public static final double W_DODGE   = 1.0;
+    public static final double W_CRIT    = 1.0;
+
+    public static double itemScore(Equipment eq) {
+        if (eq == null) return Double.NEGATIVE_INFINITY;
+        return eq.getAttackBonus() * W_ATTACK
+             + eq.getDefenseBonus() * W_DEFENSE
+             + eq.getHealthBonus() * W_HP
+             + eq.getDodgeChance() * W_DODGE
+             + eq.getCritChance() * W_CRIT;
+    }
+
+    /** One-arg form: reads the user's Auto-equip best toggle. */
+    public boolean addEquipmentWithAutoEquip(Equipment item) {
+        return addEquipmentWithAutoEquip(item, Settings.isAutoEquipBestEnabled());
+    }
+
+    /**
+     * Auto-equip with an explicit policy.
+     *   autoEquipBest = true  : swap a worn item only when the new one scores strictly higher
+     *   autoEquipBest = false : never replace a worn item; new gear goes to the backpack
+     * An empty slot is always filled. If the backpack is full the item is refused and
+     * the caller's pending-loot queue keeps it.
+     */
+    public boolean addEquipmentWithAutoEquip(Equipment item, boolean autoEquipBest) {
+        if (item == null) return false;
+
+        if (isArtifact(item)) {
+            if (!equipArtifactSafely(item)) return false;
+            android.util.Log.d("InventorySystem", "✅ Artifact auto-equipped: " + item.getName());
             return true;
         }
+
+        ItemType type = item.getType();
+        if (type == null) return false;
+
+        // Slot empty — always auto-equip
+        if (!hasEquipped(type)) {
+            equipmentSlots.put(type.getSlotId(), item);
+            android.util.Log.d("InventorySystem", "✨ AUTO-EQUIPPED: " + item.getName()
+                + " to " + type.getDisplayName() + " slot");
+            return true;
+        }
+
+        Equipment currentlyEquipped = equipmentSlots.get(type.getSlotId());
+
+        boolean upgrade = false;
+        if (autoEquipBest && currentlyEquipped != null) {
+            double newScore = itemScore(item);
+            double oldScore = itemScore(currentlyEquipped);
+            upgrade = newScore > oldScore;
+            android.util.Log.d("InventorySystem", "⚖️ score " + item.getName() + "=" + newScore
+                + " vs " + currentlyEquipped.getName() + "=" + oldScore
+                + " -> " + (upgrade ? "UPGRADE" : "KEEP"));
+        }
+
+        if (!upgrade) {
+            // Not an upgrade (or auto-equip is off) — keep it, never displace what is worn.
+            if (inventory.size() < maxItemCapacity) {
+                inventory.add(item);
+                android.util.Log.d("InventorySystem", "🎒 STASHED: " + item.getName()
+                    + (autoEquipBest ? " (not an upgrade)" : " (auto-equip best OFF)"));
+                return true;
+            }
+            android.util.Log.w("InventorySystem", "⚠️ FULL - cannot add " + item.getName()
+                + ", queuing to pending loot");
+            return false;
+        }
+
+        // Upgrade — only swap if there is room to shelve the old item
+        if (inventory.size() < maxItemCapacity) {
+            equipmentSlots.put(type.getSlotId(), item);
+            if (currentlyEquipped != null) inventory.add(currentlyEquipped);
+            android.util.Log.d("InventorySystem", "⬆️ UPGRADED: " + item.getName()
+                + " replaces " + currentlyEquipped.getName());
+            return true;
+        }
+
+        android.util.Log.w("InventorySystem", "⚠️ FULL - cannot shelve "
+            + currentlyEquipped.getName() + ", refusing " + item.getName());
         return false;
     }
 
     /**
-     * Equip an item. Returns true if successful.
+     * Equip a backpack item into its matching slot; the previously equipped
+     * item moves to the backpack. Because the incoming item is removed from
+     * the backpack first, the swapped-out item always fits; the explicit
+     * capacity check guards against a corrupted/oversized inventory.
      */
-    public synchronized boolean equip(Equipment equipment) {
-        if (equipment == null) {
-            Log.w(TAG, "Cannot equip null equipment");
+    public boolean equip(ItemType type, int index) {
+        if (type == null || index < 0 || index >= inventory.size()) return false;
+        Equipment toEquip = inventory.get(index);
+        if (toEquip == null || toEquip.getType() == null) return false;
+        if (toEquip.getType().getSlotId() != type.getSlotId()) return false;
+
+        Equipment previouslyEquipped = equipmentSlots.get(type.getSlotId());
+        if (previouslyEquipped != null && inventory.size() > maxItemCapacity) {
+            // Defensive only: cannot safely shelve the old item.
+            android.util.Log.w("InventorySystem",
+                "⚠️ equip refused: backpack over capacity, would lose "
+                    + previouslyEquipped.getName());
             return false;
         }
 
-        switch (equipment.getType()) {
-            case WEAPON:
-                if (!weapons.contains(equipment)) {
-                    Log.w(TAG, "Weapon not in inventory");
-                    return false;
-                }
-                equippedWeapon = equipment;
-                Log.d(TAG, "Equipped weapon: " + equipment.getName());
-                return true;
-
-            case ARMOR:
-                if (!armor.contains(equipment)) {
-                    Log.w(TAG, "Armor not in inventory");
-                    return false;
-                }
-                equippedArmor = equipment;
-                Log.d(TAG, "Equipped armor: " + equipment.getName());
-                return true;
-
-            case RING:
-                if (!rings.contains(equipment)) {
-                    Log.w(TAG, "Ring not in inventory");
-                    return false;
-                }
-                equippedRing = equipment;
-                Log.d(TAG, "Equipped ring: " + equipment.getName());
-                return true;
-
-            default:
-                Log.w(TAG, "Unknown equipment type");
-                return false;
+        equipmentSlots.put(type.getSlotId(), toEquip);
+        inventory.remove(index);
+        if (previouslyEquipped != null && inventory.size() < maxItemCapacity) {
+            inventory.add(previouslyEquipped);
         }
+        return true;
     }
 
-    /**
-     * Unequip an item type.
-     */
-    public synchronized void unequip(Equipment.Type type) {
-        switch (type) {
-            case WEAPON:
-                equippedWeapon = null;
-                break;
-            case ARMOR:
-                equippedArmor = null;
-                break;
-            case RING:
-                equippedRing = null;
-                break;
+    /** Equips a BACKPACK item given the object itself (not a list index).
+     *  Removes it from the backpack and returns the previously equipped item.
+     *  Returns false if the item is not in this inventory. */
+    public boolean equipFromBackpack(Equipment item) {
+        if (item == null || item.getType() == null) return false;
+        for (int i = 0; i < inventory.size(); i++) {
+            if (inventory.get(i) == item) {
+                return equip(item.getType(), i);
+            }
         }
-        Log.d(TAG, "Unequipped: " + type);
+        android.util.Log.w("InventorySystem", "equipFromBackpack: NOT in this backpack: " + item.getName());
+        return false;
     }
 
-    /**
-     * Get current health potion count.
-     */
-    public synchronized int getHealthPotions() {
-        return healthPotions;
+    public boolean unequip(ItemType type) {
+        if (type == null) return false;
+        Equipment toUnequip = equipmentSlots.get(type.getSlotId());
+        if (toUnequip == null) return false;
+        if (inventory.size() >= maxItemCapacity) return false;
+
+        inventory.add(toUnequip);
+        equipmentSlots.remove(type.getSlotId());
+        return true;
     }
 
-    /**
-     * Use one health potion. Returns true if successful, false if none available.
-     */
-    public synchronized boolean usePotion() {
+    public Equipment getEquipped(ItemType type) {
+        if (type == null) return null;
+        return equipmentSlots.get(type.getSlotId());
+    }
+
+    public boolean hasEquipped(ItemType type) {
+        return type != null && equipmentSlots.containsKey(type.getSlotId());
+    }
+
+    /** Snapshot of the backpack (safe to mutate). */
+    public List<Equipment> getInventory() {
+        return new ArrayList<>(inventory);
+    }
+
+    public Equipment getItem(int index) {
+        if (index >= 0 && index < inventory.size()) {
+            return inventory.get(index);
+        }
+        return null;
+    }
+
+    public int getItemCount() { return inventory.size(); }
+    public int getMaxItemCapacity() { return maxItemCapacity; }
+
+    // ==================== POTIONS ====================
+
+    public int getHealthPotions() { return healthPotions; }
+    public void addHealthPotions(int amount) { this.healthPotions += amount; }
+
+    /** FIXED: SETS the potion count — used by save-load to avoid inflation. */
+    public void setHealthPotions(int count) {
+        this.healthPotions = Math.max(0, count);
+    }
+
+    public boolean usePotion() {
         if (healthPotions > 0) {
             healthPotions--;
-            Log.d(TAG, "Used health potion. Remaining: " + healthPotions);
             return true;
         }
-        Log.w(TAG, "No health potions available");
         return false;
     }
 
-    /**
-     * Add health potions to inventory. Returns true if successful, false if would exceed max.
-     */
-    public synchronized boolean addHealthPotions(int count) {
-        if (count < 0) {
-            Log.w(TAG, "Cannot add negative potions");
-            return false;
-        }
-        if (healthPotions + count <= MAX_POTIONS) {
-            healthPotions += count;
-            Log.d(TAG, "Added " + count + " health potions. Total: " + healthPotions);
-            return true;
-        }
-        Log.w(TAG, "Health potion capacity exceeded. Max: " + MAX_POTIONS);
-        return false;
+    // ==================== EQUIPPED ACCESS ====================
+
+    /** Currently equipped items only (NOT backpack). Use for stat math. */
+    public List<Equipment> getEquippedItems() {
+        return new ArrayList<>(equipmentSlots.values());
     }
 
-    // Getters for equipped items
-    public synchronized Equipment getEquippedWeapon() { return equippedWeapon; }
-    public synchronized Equipment getEquippedArmor() { return equippedArmor; }
-    public synchronized Equipment getEquippedRing() { return equippedRing; }
-
-    // Getters for inventory lists (defensive copies)
-    public synchronized List<Equipment> getWeapons() { return new ArrayList<>(weapons); }
-    public synchronized List<Equipment> getArmor() { return new ArrayList<>(armor); }
-    public synchronized List<Equipment> getRings() { return new ArrayList<>(rings); }
-
-    /**
-     * Calculate total stat bonuses from equipped items.
-     */
-    public synchronized int getTotalAttackBonus() {
-        int total = 0;
-        if (equippedWeapon != null) total += equippedWeapon.getAttackBonus();
-        if (equippedArmor != null) total += equippedArmor.getAttackBonus();
-        if (equippedRing != null) total += equippedRing.getAttackBonus();
-        return total;
+    /** Force an item directly into its slot. Used by save/load and battle sync. */
+    public void forceEquip(Equipment item) {
+        if (item == null || item.getType() == null) return;
+        equipmentSlots.put(item.getType().getSlotId(), item);
+        android.util.Log.d("InventorySystem", "⚡ FORCE EQUIP: " + item.getName()
+            + " to " + item.getType().getDisplayName());
     }
 
-    public synchronized int getTotalDefenseBonus() {
-        int total = 0;
-        if (equippedWeapon != null) total += equippedWeapon.getDefenseBonus();
-        if (equippedArmor != null) total += equippedArmor.getDefenseBonus();
-        if (equippedRing != null) total += equippedRing.getDefenseBonus();
-        return total;
-    }
-
-    public synchronized int getTotalHpBonus() {
-        int total = 0;
-        if (equippedWeapon != null) total += equippedWeapon.getHpBonus();
-        if (equippedArmor != null) total += equippedArmor.getHpBonus();
-        if (equippedRing != null) total += equippedRing.getHpBonus();
-        return total;
-    }
-
-    // Private helpers
-    private List<Equipment> getListForType(Equipment.Type type) {
-        switch (type) {
-            case WEAPON: return weapons;
-            case ARMOR: return armor;
-            case RING: return rings;
-            default: throw new IllegalArgumentException("Unknown type: " + type);
-        }
-    }
-
-    private int getMaxCapacity(Equipment.Type type) {
-        switch (type) {
-            case WEAPON: return MAX_WEAPONS;
-            case ARMOR: return MAX_ARMOR;
-            case RING: return MAX_RINGS;
-            default: return 0;
-        }
-    }
-
-    @Override
-    public String toString() {
-        return String.format("Inventory [W:%d/%d | A:%d/%d | R:%d/%d | P:%d/%d]",
-                weapons.size(), MAX_WEAPONS,
-                armor.size(), MAX_ARMOR,
-                rings.size(), MAX_RINGS,
-                healthPotions, MAX_POTIONS);
-    }
-
-    /** All equipment across every slot type (defensive copy). */
-    public synchronized List<Equipment> getAllEquipment() {
-        List<Equipment> all = new ArrayList<>(weapons.size() + armor.size() + rings.size());
-        all.addAll(weapons);
-        all.addAll(armor);
-        all.addAll(rings);
+    public List<Equipment> getAllEquipment() {
+        List<Equipment> all = new ArrayList<>(inventory);
+        all.addAll(equipmentSlots.values());
         return all;
+    }
+
+    // ==================== FILTERING ====================
+
+    public List<Equipment> getWeapons() {
+        List<Equipment> weapons = new ArrayList<>();
+        for (Equipment eq : inventory) {
+            if (eq != null && eq.getType() == ItemType.WEAPON) weapons.add(eq);
+        }
+        return weapons;
+    }
+
+    public List<Equipment> getArmor() {
+        List<Equipment> armor = new ArrayList<>();
+        for (Equipment eq : inventory) {
+            if (eq == null || eq.getType() == null) continue;
+            ItemType t = eq.getType();
+            if (t == ItemType.HELMET || t == ItemType.CHESTPLATE || t == ItemType.LEGGINGS ||
+                t == ItemType.BOOTS || t == ItemType.GLOVES || t == ItemType.SHIELD ||
+                t == ItemType.CLOAK) {
+                armor.add(eq);
+            }
+        }
+        return armor;
+    }
+
+    public List<Equipment> getRings() {
+        List<Equipment> rings = new ArrayList<>();
+        for (Equipment eq : inventory) {
+            if (eq != null && eq.getType() == ItemType.RING) rings.add(eq);
+        }
+        return rings;
+    }
+
+    public Equipment getEquippedWeapon() { return getEquipped(ItemType.WEAPON); }
+
+    public Equipment getEquippedArmor() {
+        for (ItemType t : new ItemType[]{ItemType.HELMET, ItemType.CHESTPLATE,
+                ItemType.LEGGINGS, ItemType.BOOTS, ItemType.GLOVES,
+                ItemType.SHIELD, ItemType.CLOAK}) {
+            Equipment eq = getEquipped(t);
+            if (eq != null) return eq;
+        }
+        return null;
+    }
+
+    public Equipment getEquippedRing() { return getEquipped(ItemType.RING); }
+
+    // ==================== SET BONUSES ====================
+
+    /**
+     * FIXED: Groups equipped pieces by SetID. A set is active when at least
+     * 2 DISTINCT slots carry pieces of the same set. One bonus reported per set.
+     */
+    public Equipment.SetBonus[] getActiveSetBonuses() {
+        Map<Equipment.SetID, Integer> setCounts = new HashMap<>();
+
+        for (Equipment eq : equipmentSlots.values()) {
+            if (eq == null || eq.getSetID() == null) continue;
+            setCounts.merge(eq.getSetID(), 1, Integer::sum);
+        }
+
+        List<Equipment.SetBonus> activeBonuses = new ArrayList<>();
+        for (Map.Entry<Equipment.SetID, Integer> entry : setCounts.entrySet()) {
+            if (entry.getValue() >= 2) {
+                for (Equipment eq : equipmentSlots.values()) {
+                    if (eq != null && entry.getKey().equals(eq.getSetID())
+                            && eq.getSetBonus() != null) {
+                        activeBonuses.add(eq.getSetBonus());
+                        break; // one bonus per set
+                    }
+                }
+            }
+        }
+        return activeBonuses.toArray(new Equipment.SetBonus[0]);
+    }
+
+    // ==================== TOTALS ====================
+
+    public int getTotalAttack() {
+        int total = GameBalance.PLAYER_BASE_ATTACK;
+        for (Equipment eq : equipmentSlots.values()) {
+            if (eq != null) total += eq.getAttackBonus();
+        }
+        return total;
+    }
+
+    public int getTotalDefense() {
+        int total = 0;
+        for (Equipment eq : equipmentSlots.values()) {
+            if (eq != null) total += eq.getDefenseBonus();
+        }
+        return total;
+    }
+
+    public int getTotalHealth() {
+        int total = GameBalance.PLAYER_MAX_HEALTH;
+        for (Equipment eq : equipmentSlots.values()) {
+            if (eq != null) total += eq.getHealthBonus();
+        }
+        return total;
     }
 }

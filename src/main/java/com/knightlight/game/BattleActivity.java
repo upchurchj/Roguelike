@@ -1,13 +1,19 @@
 package com.knightlight.game;
 
-import android.widget.Toast;
+import java.util.List;
+
 import android.util.Log;
+import android.widget.Toast;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.View;
 import android.widget.Button;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 public class BattleActivity extends AppCompatActivity {
     private static final String EXTRA_PLAYER = "player";
@@ -20,23 +26,31 @@ public class BattleActivity extends AppCompatActivity {
     private BattleView battleView;
     private Player player;
     private Enemy enemy;
+    private Dungeon dungeon;
     private Handler handler;
     private boolean isDestroyed = false;
-
-    private Button btnAttack, btnDefend, btnFlee;
+    private Button btnAttack, btnHeal, btnDefend, btnFlee;
+    private CombatSystem combatSystem;
+    private int floorNumber;
+    private boolean resultShown = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_battle);
 
+        if (getSupportActionBar() != null) {
+            getSupportActionBar().hide();
+        }
+        applyWindowInsets();
+
         battleView = findViewById(R.id.battle_view);
+
         if (battleView == null) {
             Log.e(TAG, "BattleView not found in layout");
             finish();
             return;
         }
-
         handler = new Handler(Looper.getMainLooper());
 
         Intent intent = getIntent();
@@ -44,27 +58,54 @@ public class BattleActivity extends AppCompatActivity {
         if (extras != null) {
             player = (Player) extras.getSerializable(EXTRA_PLAYER);
             enemy = (Enemy) extras.getSerializable(EXTRA_ENEMY);
+            floorNumber = extras.getInt("floor_number", 1);
         }
 
         if (player != null && enemy != null) {
-            battle = new Battle(player, enemy);
+            if (MainActivity.getInstance() != null && MainActivity.getInstance().getGame() != null) {
+                dungeon = MainActivity.getInstance().getGame().getDungeon();
+            }
+
+            battle = new Battle(player, enemy, dungeon);
             battleView.setBattle(battle);
+            // Placeholder drawables (player_battle.xml / enemy_battle.xml) are flat
+            // coloured rectangles, so we skip loading them and let BattleView use
+            // its emoji fallback. When real PNG art is added, restore:
+            // battleView.loadImages(R.drawable.player_battle, R.drawable.enemy_battle);
+
+            combatSystem = battle.getCombatSystem();
+
+            Log.d(TAG, "✅ Battle started: " + enemy.getName() + " | Floor: " + floorNumber);
+        } else {
+            Log.e(TAG, "Missing player or enemy - finishing battle activity");
+            setResult(RESULT_CANCELED);
+            finish();
+            return;
         }
 
-        // Wire up buttons
         btnAttack = findViewById(R.id.btnAttack);
+        btnHeal = findViewById(R.id.btnHeal);
         btnDefend = findViewById(R.id.btnDefend);
         btnFlee = findViewById(R.id.btnFlee);
 
-        if (btnAttack != null) {
-            btnAttack.setOnClickListener(v -> playerAction(Battle.Action.ATTACK));
-        }
-        if (btnDefend != null) {
-            btnDefend.setOnClickListener(v -> playerAction(Battle.Action.DEFEND));
-        }
-        if (btnFlee != null) {
-            btnFlee.setOnClickListener(v -> playerAction(Battle.Action.RUN));
-        }
+        if (btnAttack != null) { btnAttack.setOnClickListener(v -> playerAction(Battle.Action.ATTACK)); }
+        if (btnHeal != null) { btnHeal.setOnClickListener(v -> playerAction(Battle.Action.USE_POTION)); }
+        if (btnDefend != null) { btnDefend.setOnClickListener(v -> playerAction(Battle.Action.DEFEND)); }
+        if (btnFlee != null) { btnFlee.setOnClickListener(v -> playerAction(Battle.Action.RUN)); }
+    }
+
+    /** Pad the root layout by the system-bar insets so content clears the status/nav bars. */
+    private void applyWindowInsets() {
+        final View root = findViewById(R.id.battleRoot);
+        if (root == null) return;
+        final int basePad = Math.round(8 * getResources().getDisplayMetrics().density);
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+            v.setPadding(basePad + bars.left, basePad + bars.top,
+                    basePad + bars.right, basePad + bars.bottom);
+            return insets;
+        });
+        ViewCompat.requestApplyInsets(root);
     }
 
     @Override
@@ -79,25 +120,22 @@ public class BattleActivity extends AppCompatActivity {
             Log.w(TAG, "playerAction: battle is null or activity destroyed");
             return;
         }
-
         Log.d(TAG, "Player action: " + action);
+        if (isBattleOver()) { Log.d(TAG, "Ignoring action, battle already over"); return; }
         battle.playerAction(action);
         battleView.invalidate();
-
-        // Schedule enemy turn after player animation
+        if (isBattleOver()) {
+            handler.postDelayed(this::showBattleResult, RESULT_DELAY_MS);
+            return;
+        }
         handler.postDelayed(this::processTurn, TURN_DELAY_MS);
     }
 
     private void processTurn() {
-        if (battle == null || isDestroyed) {
-            return;
-        }
-
+        if (battle == null || isDestroyed) { return; }
         Log.d(TAG, "Processing enemy turn");
         battle.enemyTurn();
         battleView.invalidate();
-
-        Log.d(TAG, "After enemy turn - Battle state: " + battle.getState());
         if (isBattleOver()) {
             Log.d(TAG, "Battle over after enemy action");
             handler.postDelayed(this::showBattleResult, RESULT_DELAY_MS);
@@ -107,23 +145,69 @@ public class BattleActivity extends AppCompatActivity {
     private boolean isBattleOver() {
         if (battle == null) return false;
         Battle.State state = battle.getState();
-        return state == Battle.State.VICTORY ||
-               state == Battle.State.DEFEAT ||
-               state == Battle.State.FLED;
+        return state == Battle.State.VICTORY || state == Battle.State.DEFEAT || state == Battle.State.FLED;
     }
 
     private void showBattleResult() {
         Log.d(TAG, "Showing battle result");
         if (isDestroyed) return;
+        if (resultShown) { Log.d(TAG, "Duplicate showBattleResult ignored"); return; }
+        resultShown = true;
+
+        if (battle == null || player == null || enemy == null) {
+            Log.e(TAG, "showBattleResult: null state detected");
+            setResult(RESULT_CANCELED);
+            finish();
+            return;
+        }
+
+        Battle.State state = battle.getState();
+        boolean battleWon = state == Battle.State.VICTORY;
+
+        Log.d(TAG, "Battle result: " + state + " | Won=" + battleWon);
+
+        if (battleWon && combatSystem != null) {
+            // FIXED: always trust the DungeonManager floor when reachable;
+            // the old goldReward/10+1 guess wildly misleveled loot.
+            int actualFloor = floorNumber;
+            if (MainActivity.getInstance() != null
+                    && MainActivity.getInstance().getGame() != null
+                    && MainActivity.getInstance().getGame().getDungeonManager() != null) {
+                try {
+                    actualFloor = MainActivity.getInstance().getGame().getDungeonManager().getCurrentFloor();
+                } catch (Exception e) {
+                    Log.w(TAG, "DungeonManager.getCurrentFloor() failed, using intent floor: " + e.getMessage());
+                    actualFloor = Math.max(1, floorNumber);
+                }
+            }
+
+            Log.d(TAG, "Calling awardRewards with floor: " + actualFloor);
+            combatSystem.awardRewards(player, actualFloor);
+
+            // FIXED: single loot-toast pass — each "Found" line shown once.
+            List<String> log = combatSystem.getCombatLog();
+            for (String entry : log) {
+                if (entry.contains("Found")) {
+                    Toast.makeText(this, "💎 " + entry, Toast.LENGTH_LONG).show();
+                }
+            }
+
+            if (enemy.isBoss() && MainActivity.getInstance() != null) {
+                int nextFloor = actualFloor + 1;
+                Log.d(TAG, "🐉 BOSS DEFEATED! Stairs now lead to floor " + nextFloor);
+                Toast.makeText(this, "🐉 BOSS DEFEATED! Find the 🚪 stairs to descend to Floor "
+                        + nextFloor, Toast.LENGTH_LONG).show();
+            }
+        } else if (!battleWon) {
+            Log.d(TAG, "Defeat or flee: No rewards given");
+        }
 
         Intent resultIntent = new Intent();
-        resultIntent.putExtra("enemyId", enemy.getEnemyId());
-        enemy.setDead(true);
-        resultIntent.putExtra("enemy", enemy);
-        resultIntent.putExtra("player", player);
-        resultIntent.putExtra("battle_won", battle.getState() == Battle.State.VICTORY);
-        setResult(RESULT_OK, resultIntent);
+        resultIntent.putExtra("enemyId", enemy.getId());
+        resultIntent.putExtra("updatedPlayer", player);
+        resultIntent.putExtra("battleWon", battleWon);
 
+        setResult(RESULT_OK, resultIntent);
         finish();
     }
 }

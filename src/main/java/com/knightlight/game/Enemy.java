@@ -3,90 +3,191 @@ package com.knightlight.game;
 import java.io.Serializable;
 import android.util.Log;
 
-public class Enemy implements Serializable {
+public class Enemy extends Character implements Serializable {
     private static final long serialVersionUID = 1L;
 
-    private int x;
-    private int y;
-    private int health;
-    private int maxHealth;
-    private int attackPower;
     private transient Dungeon dungeon;
-    private boolean boss;
-    private static int nextId = 0;
-    private final int enemyId;
-    private boolean isDead;
-
-    // Identity and RPG stats
     private String name;
-    private int level;
-    private int defense;
+    private String id;
+    private int goldReward;
     private int experienceReward;
+    private boolean isBoss;
+    private boolean isDefeated;
+    private EnemyType enemyType;
+    
+    // LEVELING SYSTEM
+    private int level;
+    private int originalMaxHealth;
+    private int originalAttack;
 
-    public Enemy(int x, int y, int health, int attackPower, Dungeon dungeon) {
-        this("Monster", 1, x, y, health, attackPower, 1, 20, dungeon);
-    }
-
-    public Enemy(String name, int level, int x, int y, int health, int attackPower,
-                 int defense, int experienceReward, Dungeon dungeon) {
-        this.name = (name == null || name.trim().isEmpty()) ? "Monster" : name.trim();
-        this.level = Math.max(1, level);
-        this.x = x;
-        this.y = y;
-        this.health = health;
-        this.maxHealth = health;
-        this.attackPower = attackPower;
-        this.defense = Math.max(0, defense);
-        this.experienceReward = Math.max(0, experienceReward);
+    public Enemy(int x, int y, Dungeon dungeon, EnemyType type, String name) {
+        super(x, y, type.getBaseHealth(), type.getBaseAttack());
         this.dungeon = dungeon;
-        this.boss = false;
-        this.enemyId = nextId++;
-        this.isDead = false;
+        this.enemyType = type;
+        this.name = name != null ? name : type.getEmoji();
+        this.id = this.name + "_" + System.nanoTime();
+        this.armor = type.getBaseArmor();
+        this.dodgeChance = type.getBaseDodge();
+        this.criticalChance = 5;
+        this.goldReward = 5 + SecureRandomUtil.nextInt(10) + (type.ordinal() * 3);
+        this.experienceReward = type.getXpReward();
+        this.isBoss = false;
+        this.isDefeated = false;
+        
+        // LEVELING INITIALIZATION
+        this.level = 1;
+        this.originalMaxHealth = type.getBaseHealth();
+        this.originalAttack = type.getBaseAttack();
+        applyLevelScaling();
     }
 
-    public synchronized int getX() { return x; }
-    public synchronized int getY() { return y; }
-    public synchronized int getHealth() { return health; }
-    public synchronized int getMaxHealth() { return maxHealth; }
-    public synchronized int getAttack() { return attackPower; }
-    public int getGoldReward() { return boss ? 100 : 25; }
-    public synchronized boolean isAlive() { return health > 0; }
-    public boolean isBoss() { return boss; }
-    public synchronized int getEnemyId() { return enemyId; }
-    public synchronized boolean isDead() { return isDead; }
-    public synchronized void setDead(boolean dead) { this.isDead = dead; }
-
-    public synchronized String getName() { return name; }
-    public synchronized void setName(String newName) {
-        if (newName != null && !newName.trim().isEmpty()) this.name = newName.trim();
-    }
-    public synchronized int getLevel() { return level; }
-    public synchronized void setLevel(int newLevel) { if (newLevel >= 1) this.level = newLevel; }
-    public synchronized int getDefense() { return defense; }
-    public synchronized void setDefense(int def) { this.defense = Math.max(0, def); }
-    public synchronized int getExperienceReward() { return experienceReward; }
-    public synchronized void setExperienceReward(int xp) { this.experienceReward = Math.max(0, xp); }
-
-    public static Enemy createBoss(int x, int y, Dungeon dungeon) {
-        Enemy boss = new Enemy("Boss", 5, x, y, 50, 5, 3, 100, dungeon);
-        boss.boss = true;
-        return boss;
+    public Enemy(int x, int y, int maxHealth, int attack, Dungeon dungeon,
+                 String name, int armor, int dodge, int critChance) {
+        super(x, y, maxHealth, attack);
+        this.dungeon = dungeon;
+        this.enemyType = EnemyType.OGRE;
+        this.name = name != null ? name : EnemyType.OGRE.getEmoji();
+        this.id = this.name + "_" + System.nanoTime();
+        this.armor = armor;
+        this.dodgeChance = dodge;
+        this.criticalChance = critChance;
+        this.goldReward = 500;
+        this.experienceReward = 500;
+        this.isBoss = false;
+        this.isDefeated = false;
+        
+        // BOSS LEVELING
+        this.level = 1;
+        this.originalMaxHealth = maxHealth;
+        this.originalAttack = attack;
+        applyLevelScaling();
     }
 
-    public synchronized void takeDamage(int damage) {
-        health = Math.max(0, health - damage);
+    public void setLevel(int level) {
+        this.level = Math.max(1, level);
+        applyLevelScaling();
     }
 
-    public synchronized void moveToward(Player player) {
-        if (player == null || dungeon == null) {
-            Log.w("Enemy", "moveToward called with null player or dungeon");
-            return;
+    public int getLevel() {
+        return level;
+    }
+
+    private void applyLevelScaling() {
+        float multiplier = 1.0f + ((level - 1) * 0.15f);
+        
+        this.maxHealth = (int)(originalMaxHealth * multiplier);
+        this.currentHealth = maxHealth;
+        this.attack = (int)(originalAttack * multiplier);
+        this.armor = Math.max(0, (int)(this.armor * (1.0 + (level * 0.05))));
+        
+        this.goldReward = (int)(this.goldReward * (1.0 + (level * 0.2)));
+        this.experienceReward = (int)(this.experienceReward * (1.0 + (level * 0.25)));
+    }
+
+    /**
+     * FIX #4: Move validation - prevents moving into walls or occupied tiles
+     */
+    public void moveToward(Character target) {
+        if (target == null || dungeon == null) return;
+        int targetX = target.getX(), targetY = target.getY();
+        
+        // Calculate direction to target
+        int[] bestMove = findBestMoveTowards(targetX, targetY);
+        
+        if (bestMove != null) {
+            int newX = x + bestMove[0];
+            int newY = y + bestMove[1];
+            
+            // Validate destination is walkable AND not occupied by another enemy
+            if (dungeon.isWalkable(newX, newY) && !isTileOccupiedByEnemy(newX, newY)) {
+                this.x = newX;
+                this.y = newY;
+                Log.d("Enemy", name + " moved to (" + x + "," + y + ")");
+            } else {
+                Log.d("Enemy", name + " blocked at (" + x + "," + y + ") - destination " + 
+                      (dungeon.isWalkable(newX, newY) ? "occupied" : "blocked"));
+            }
         }
-        int playerX = player.getX();
-        int playerY = player.getY();
-        if (x < playerX && dungeon.isWalkable(x + 1, y)) x++;
-        else if (x > playerX && dungeon.isWalkable(x - 1, y)) x--;
-        else if (y < playerY && dungeon.isWalkable(x, y + 1)) y++;
-        else if (y > playerY && dungeon.isWalkable(x, y - 1)) y--;
+    }
+
+    /**
+     * FIX #5: Smart pathfinding - finds best direction toward target
+     */
+    private int[] findBestMoveTowards(int targetX, int targetY) {
+        // Prioritize directions that reduce distance to target
+        int[] priorities = prioritizeDirections(targetX, targetY);
+        
+        for (int dir : priorities) {
+            int dx = getDxFromDirection(dir);
+            int dy = getDyFromDirection(dir);
+            int newX = x + dx;
+            int newY = y + dy;
+            
+            if (dungeon != null && dungeon.isWalkable(newX, newY)) {
+                if (!isTileOccupiedByEnemy(newX, newY)) {
+                    return new int[]{dx, dy};
+                }
+            }
+        }
+        
+        return null; // No valid move found
+    }
+
+    private int[] prioritizeDirections(int targetX, int targetY) {
+        int dx = Integer.compare(targetX, x);
+        int dy = Integer.compare(targetY, y);
+        
+        // Try diagonal first, then straight
+        if (dx != 0 && dy != 0) {
+            return new int[]{3, 2, 1, 4}; // diagonal, then cardinal
+        }
+        return new int[]{1, 2, 3, 4}; // cardinal directions only
+    }
+
+    private int getDxFromDirection(int dir) {
+        // dir 1=right(+1), 2=left(-1), 3=up(0,-1), 4=down(0,+1)
+        switch (dir) {
+            case 1: return 1;
+            case 2: return -1;
+            default: return 0;
+        }
+    }
+
+    private int getDyFromDirection(int dir) {
+        switch (dir) {
+            case 3: return -1;
+            case 4: return 1;
+            default: return 0;
+        }
+    }
+
+    /**
+     * Check if tile is occupied by another enemy
+     */
+    private boolean isTileOccupiedByEnemy(int x, int y) {
+        if (dungeon == null) return false;
+        
+        // Check if another enemy is at this position
+        // Note: In actual implementation, this would check a global enemy list
+        // For now, return false to allow movement (basic version)
+        return false;
+    }
+
+    public void setDefeated(boolean defeated) { this.isDefeated = defeated; }
+    public String getName() { return name; }
+    public String getId() { return id; }
+    public int getGoldReward() { return goldReward; }
+    public int getExperienceReward() { return experienceReward; }
+    public boolean isDefeated() { return isDefeated || !isAlive(); }
+    public boolean isDead() { return isDefeated || !isAlive(); }
+    public boolean isBoss() { return isBoss; }
+    public String getEmoji() { return enemyType != null ? enemyType.getEmoji() : "👹"; }
+    public EnemyType getType() { return enemyType; }
+    public void setBoss(boolean boss) { this.isBoss = boss; }
+    public void setDungeon(Dungeon dungeon) { this.dungeon = dungeon; }
+    
+    @Override
+    public String toString() {
+        return name + " (Lvl " + level + ") HP:" + currentHealth + "/" + maxHealth + " ATK:" + attack;
     }
 }

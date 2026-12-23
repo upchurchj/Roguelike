@@ -4,12 +4,18 @@ import java.util.*;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
-/** Thread-safe manager for dungeon progression and floor state. */
+/**
+ * Thread-safe manager for dungeon progression and floor state.
+ *
+ * FIXED: getOrCreateLevel(floorNumber) built its level from currentFloor+1
+ * regardless of the requested floor — caching a wrong-Difficulty level under
+ * the requested key. Now builds from the requested floorNumber.
+ */
 public class DungeonManager {
     private final Map<Integer, DungeonLevel> levels;
     private final int maxFloor;
     private int currentFloor;
-    private int floorsVisited = 1;
+    private int floorsVisited = 0;
     private final ReadWriteLock lock = new ReentrantReadWriteLock();
 
     private DungeonManager(Builder builder) {
@@ -20,21 +26,29 @@ public class DungeonManager {
 
     public DungeonLevel getLevel(int floorNumber) {
         lock.readLock().lock();
-        try { return levels.get(floorNumber); }
-        finally { lock.readLock().unlock(); }
+        try {
+            return levels.get(floorNumber);
+        } finally {
+            lock.readLock().unlock();
+        }
     }
 
     public DungeonLevel getOrCreateLevel(int floorNumber) {
         lock.readLock().lock();
         try {
-            if (levels.containsKey(floorNumber)) return levels.get(floorNumber);
-        } finally { lock.readLock().unlock(); }
+            if (levels.containsKey(floorNumber)) {
+                return levels.get(floorNumber);
+            }
+        } finally {
+            lock.readLock().unlock();
+        }
 
-        DungeonLevel newLevel = DungeonLevel.builder()
-                .floorNumber(floorNumber)
+        // FIXED: build the level for the REQUESTED floor, not currentFloor+1
+        int safeFloor = Math.max(1, Math.min(floorNumber, GameBalance.MAX_DUNGEON_FLOOR));
+        DungeonLevel newLevel = DungeonLevel.builder(safeFloor)
                 .baseEnemyCount(5)
-                .difficultyScaling(1.0)
-                .rarityThreshold(0.2)
+                .enemyDifficultyScaling(1.0f)
+                .lootRarityThreshold(0.2f)
                 .build();
 
         lock.writeLock().lock();
@@ -43,7 +57,9 @@ public class DungeonManager {
                 levels.put(floorNumber, newLevel);
             }
             return levels.get(floorNumber);
-        } finally { lock.writeLock().unlock(); }
+        } finally {
+            lock.writeLock().unlock();
+        }
     }
 
     public boolean progressFloor() {
@@ -55,7 +71,9 @@ public class DungeonManager {
                 return true;
             }
             return false;
-        } finally { lock.writeLock().unlock(); }
+        } finally {
+            lock.writeLock().unlock();
+        }
     }
 
     public boolean retreatFloor() {
@@ -66,13 +84,18 @@ public class DungeonManager {
                 return true;
             }
             return false;
-        } finally { lock.writeLock().unlock(); }
+        } finally {
+            lock.writeLock().unlock();
+        }
     }
 
     public int getCurrentFloor() {
         lock.readLock().lock();
-        try { return currentFloor; }
-        finally { lock.readLock().unlock(); }
+        try {
+            return currentFloor;
+        } finally {
+            lock.readLock().unlock();
+        }
     }
 
     public DungeonLevel getCurrentLevel() {
@@ -87,39 +110,44 @@ public class DungeonManager {
                 return true;
             }
             return false;
-        } finally { lock.writeLock().unlock(); }
-    }
-
-    public int getFloorsVisited() {
-        lock.readLock().lock();
-        try { return floorsVisited; }
-        finally { lock.readLock().unlock(); }
-    }
-
-    public void setFloorsVisited(int visited) {
-        lock.writeLock().lock();
-        try { floorsVisited = Math.max(1, visited); }
-        finally { lock.writeLock().unlock(); }
+        } finally {
+            lock.writeLock().unlock();
+        }
     }
 
     public boolean canProgress() {
         lock.readLock().lock();
-        try { return currentFloor < maxFloor; }
-        finally { lock.readLock().unlock(); }
+        try {
+            return currentFloor < maxFloor;
+        } finally {
+            lock.readLock().unlock();
+        }
     }
 
-    public int getMaxFloor() { return maxFloor; }
+    public int getMaxFloor() {
+        return maxFloor;
+    }
+
+    public int getFloorsVisited() {
+        return floorsVisited;
+    }
 
     public Map<Integer, DungeonLevel> getAllLevels() {
         lock.readLock().lock();
-        try { return new TreeMap<>(levels); }
-        finally { lock.readLock().unlock(); }
+        try {
+            return new TreeMap<>(levels);
+        } finally {
+            lock.readLock().unlock();
+        }
     }
 
     public void clearLevels() {
         lock.writeLock().lock();
-        try { levels.clear(); }
-        finally { lock.writeLock().unlock(); }
+        try {
+            levels.clear();
+        } finally {
+            lock.writeLock().unlock();
+        }
     }
 
     public static class Builder {
@@ -133,22 +161,34 @@ public class DungeonManager {
             this.maxFloor = Math.max(1, Math.min(maxFloor, 99));
             return this;
         }
+
         public Builder startFloor(int startFloor) {
             this.startFloor = Math.max(1, Math.min(startFloor, this.maxFloor));
             return this;
         }
+
         public Builder addLevel(DungeonLevel level) {
-            if (level != null) levels.put(level.getFloorNumber(), level);
+            if (level != null) {
+                levels.put(level.getFloorNumber(), level);
+            }
             return this;
         }
+
         public Builder addLevels(Map<Integer, DungeonLevel> levelsMap) {
-            if (levelsMap != null) levels.putAll(levelsMap);
+            if (levelsMap != null) {
+                levels.putAll(levelsMap);
+            }
             return this;
         }
-        public DungeonManager build() { return new DungeonManager(this); }
+
+        public DungeonManager build() {
+            return new DungeonManager(this);
+        }
     }
 
-    public static Builder builder() { return new Builder(); }
+    public static Builder builder() {
+        return new Builder();
+    }
 
     @Override
     public String toString() {
@@ -156,6 +196,8 @@ public class DungeonManager {
         try {
             return String.format("DungeonManager{currentFloor=%d, maxFloor=%d, levelsLoaded=%d}",
                     currentFloor, maxFloor, levels.size());
-        } finally { lock.readLock().unlock(); }
+        } finally {
+            lock.readLock().unlock();
+        }
     }
 }

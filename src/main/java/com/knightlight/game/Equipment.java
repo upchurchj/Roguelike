@@ -1,97 +1,247 @@
 package com.knightlight.game;
 
 import java.io.Serializable;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.IOException;
+import java.util.UUID;
+import android.util.Log;
 
-/** Immutable Equipment item with rarity, stats, and discovery floor. Builder pattern. */
 public class Equipment implements Serializable {
-    private static final long serialVersionUID = 1L;
+    
+    private static final long serialVersionUID = 4L;
+    private static final String TAG = "Equipment";
+    
+    private static final int CURRENT_SAVE_VERSION = 4;
+    private int saveVersion = CURRENT_SAVE_VERSION;
+    
+    private String uniqueId;
+    private String name;
+    private ItemType type;
+    private Rarity rarity;
+    public int attackBonus;
+    public int defenseBonus;
+    public int healthBonus;
+    public float dodgeChance;
+    public float critChance;
+    private SetBonus setBonus;
+    private boolean isArtifact;
+    private SetID setID;
+    public int upgradeCount;
 
-    public enum Type { WEAPON, ARMOR, RING }
-
-    public enum Rarity {
-        COMMON("#CCCCCC"),
-        UNCOMMON("#4CAF50"),
-        RARE("#2196F3"),
-        EPIC("#9C27B0"),           // Purple
-        LEGENDARY("#FFD700");      // Gold
-
-        private final String hexColor;
-
-        Rarity(String hexColor) { this.hexColor = hexColor; }
-
-        public String getHexColor() { return hexColor; }
+    private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
+        try {
+            if (in.readInt() == -555666777) {
+                this.saveVersion = in.readInt();
+                Log.d(TAG, "[MIGRATION] Loading Equipment v" + this.saveVersion);
+            } else {
+                in.reset();
+                this.saveVersion = 1;
+                Log.w(TAG, "[MIGRATION] Legacy Equipment save (pre-uniqueId)");
+            }
+            
+            in.defaultReadObject();
+            
+            if (uniqueId == null || uniqueId.isEmpty()) {
+                uniqueId = UUID.randomUUID().toString();
+                this.saveVersion = Math.max(this.saveVersion, 2);
+                Log.w(TAG, "[MIGRATION] Generated missing uniqueId: " + uniqueId + " (save version bumped to " + this.saveVersion + ")");
+            }
+            
+            Log.d(TAG, "[MIGRATION] Equipment loaded: " + name + " [ID: " + uniqueId + "]");
+        } catch (Exception e) {
+            Log.e(TAG, "Equipment deserialization failed: " + e.getMessage(), e);
+            this.uniqueId = UUID.randomUUID().toString();
+            this.name = "Unknown Item";
+            this.type = ItemType.WEAPON;
+            this.rarity = Rarity.COMMON;
+            this.saveVersion = CURRENT_SAVE_VERSION;
+        }
     }
 
-    private final String name;
-    private final Type type;
-    private final Rarity rarity;
-    private final int attackBonus;
-    private final int defenseBonus;
-    private final int hpBonus;
-    private final String description;
-    private final int floorFound;
+    private void writeObject(ObjectOutputStream out) throws IOException {
+        out.writeInt(-555666777);
+        out.writeInt(this.saveVersion);
+        out.defaultWriteObject();
+        Log.d(TAG, "[SAVE] Equipment saved v" + this.saveVersion);
+    }
 
-    private Equipment(Builder builder) {
-        this.name = builder.name;
-        this.type = builder.type;
-        this.rarity = builder.rarity;
-        this.attackBonus = builder.attackBonus;
-        this.defenseBonus = builder.defenseBonus;
-        this.hpBonus = builder.hpBonus;
-        this.description = builder.description;
-        this.floorFound = builder.floorFound;
+    public Equipment(String name, ItemType type, Rarity rarity) {
+        this.uniqueId = UUID.randomUUID().toString();
+        this.name = name;
+        this.type = type;
+        this.rarity = rarity;
+        this.attackBonus = 0;
+        this.defenseBonus = 0;
+        this.healthBonus = 0;
+        this.dodgeChance = 0;
+        this.critChance = 0;
+        this.setBonus = null;
+        this.isArtifact = false;
+        this.setID = null;
+        this.upgradeCount = 0;
+        this.saveVersion = CURRENT_SAVE_VERSION;
+    }
+
+    public String getUniqueId() {
+        return uniqueId != null ? uniqueId : "";
+    }
+
+    public static Equipment generateRandom(ItemType type, Rarity rarity, int level) {
+        Equipment eq = new Equipment(generateName(type, rarity), type, rarity);
+        float mult = rarity.getStatMultiplier();
+        int baseAtk = 2 + (level * 2);
+        int baseDef = 1 + (level / 2);
+        int baseHp = 5 + (level * 3);
+
+        switch (type) {
+            case WEAPON: eq.attackBonus = Math.round(baseAtk * 2.5f * mult); eq.critChance = 5 + (rarity.getTier() * 2); break;
+            case HELMET: eq.defenseBonus = Math.round(baseDef * 1.5f * mult); eq.healthBonus = Math.round(baseHp * 0.3f * mult); break;
+            case CHESTPLATE: eq.defenseBonus = Math.round(baseDef * 3.0f * mult); eq.healthBonus = Math.round(baseHp * 0.5f * mult); break;
+            case LEGGINGS: eq.defenseBonus = Math.round(baseDef * 2.0f * mult); eq.dodgeChance = 2 + (rarity.getTier() * 1.5f); break;
+            case BOOTS: eq.dodgeChance = 3 + (rarity.getTier() * 2); break;
+            case GLOVES: eq.attackBonus = Math.round(baseAtk * 0.5f * mult); eq.critChance = 2 + rarity.getTier(); break;
+            case SHIELD: eq.defenseBonus = Math.round(baseDef * 2.0f * mult); break;
+            case AMULET: eq.healthBonus = Math.round(baseHp * 0.8f * mult); eq.critChance = 3 + rarity.getTier(); break;
+            case RING: eq.attackBonus = Math.round(baseAtk * 0.8f * mult); eq.healthBonus = Math.round(baseHp * 0.4f * mult); break;
+            case CLOAK: eq.dodgeChance = 5 + (rarity.getTier() * 2); eq.defenseBonus = Math.round(baseDef * 0.5f * mult); break;
+        }
+
+        if (rarity == Rarity.SET) {
+            eq.setBonus = generateSetBonus(type);
+            eq.setID = assignSetID(type);
+        }
+        return eq;
+    }
+
+    private static String generateName(ItemType type, Rarity rarity) {
+        String[] prefixes = {"", "Iron", "Steel", "Diamond", "Obsidian", "Ancient", "Celestial", "Eternal"};
+        String[] suffixes = {"", "+1", "+2", "+3", "of Power", "of Might", "of Dominance", "Divine"};
+        int prefixIdx = Math.min(rarity.getTier() - 1, prefixes.length - 1);
+        int suffixIdx = Math.min(rarity.getTier() - 1, suffixes.length - 1);
+
+        if (rarity == Rarity.UNOBTAINIUM) return "Unobtainium " + type.getDisplayName() + " of the Void";
+        if (rarity == Rarity.MYTHIC) return "Mythic " + type.getDisplayName() + " of Legend";
+        if (rarity == Rarity.SET && type != ItemType.RING) return type.getDisplayName() + " " + getRandomSetName();
+
+        return prefixes[prefixIdx] + type.getDisplayName() + suffixes[suffixIdx];
+    }
+
+    private static String getRandomSetName() {
+        String[] sets = {"Dragon", "Demon", "Angel", "Titan", "Shadow", "Light", "Void", "Eternal"};
+        return sets[SecureRandomUtil.nextInt(sets.length)];
+    }
+
+    private static SetID assignSetID(ItemType type) {
+        switch (type) {
+            case WEAPON: return SetID.OGRE_SET; case CHESTPLATE: return SetID.GHOST_SET;
+            case LEGGINGS: return SetID.ALIEN_SET; case HELMET: return SetID.MONSTER_SET;
+            case BOOTS: return SetID.ROBOT_SET; case GLOVES: return SetID.CLOWN_SET;
+            case SHIELD: return SetID.SKELETON_SET; case RING: return SetID.ZOMBIE_SET;
+            default: return null;
+        }
+    }
+
+    public static SetBonus generateSetBonus(ItemType type) {
+        SetBonus.Type bonusType; float magnitude;
+        switch (type) {
+            case WEAPON: bonusType = SetBonus.Type.ATTACK_UP; magnitude = 0.3f; break;
+            case CHESTPLATE: bonusType = SetBonus.Type.DEFENSE_UP; magnitude = 0.3f; break;
+            case LEGGINGS: bonusType = SetBonus.Type.DODGE_UP; magnitude = 0.15f; break;
+            case HELMET: bonusType = SetBonus.Type.HEALTH_UP; magnitude = 0.2f; break;
+            default: bonusType = SetBonus.Type.ATTACK_UP; magnitude = 0.1f; break;
+        }
+        return new SetBonus(bonusType, magnitude, 2);
+    }
+
+    public static Equipment generateArtifact(int shardNum) {
+        Equipment eq = new Equipment("Prism Shard " + shardNum, ItemType.fromSlotId(ItemType.SLOT_ARTIFACT), Rarity.MYTHIC);
+        eq.uniqueId = "ARTIFACT_SHARD_" + shardNum;
+        eq.isArtifact = true;
+        eq.attackBonus = 100; eq.defenseBonus = 100; eq.healthBonus = 500; eq.critChance = 50; eq.dodgeChance = 30;
+        eq.saveVersion = CURRENT_SAVE_VERSION;
+        return eq;
     }
 
     public String getName() { return name; }
-    public Type getType() { return type; }
+    public ItemType getType() { return type; }
     public Rarity getRarity() { return rarity; }
     public int getAttackBonus() { return attackBonus; }
     public int getDefenseBonus() { return defenseBonus; }
-    public int getHpBonus() { return hpBonus; }
-    public int getHealthBonus() { return hpBonus; }       // alias used by LootTable/SaveGameManager
-    public String getDescription() { return description; }
-    public int getFloorFound() { return floorFound; }
+    public int getHealthBonus() { return healthBonus; }
+    public int getHpBonus() { return healthBonus; }
+    public float getDodgeChance() { return dodgeChance; }
+    public float getCritChance() { return critChance; }
+    public SetBonus getSetBonus() { return setBonus; }
+    public SetID getSetID() { return setID; }
+    public boolean isArtifact() { return isArtifact; }
+    public int getUpgradeCount() { return upgradeCount; }
+    public void setUpgradeCount(int count) { this.upgradeCount = count; }
 
-    @Override
-    public String toString() {
-        return String.format("[%s] %s (%s) | ATK+%d DEF+%d HP+%d",
-                rarity, name, type, attackBonus, defenseBonus, hpBonus);
+    public String getDescription() {
+        StringBuilder sb = new StringBuilder();
+        sb.append(rarity != null ? rarity.toString() : "Common").append(" ").append(name).append("\n");
+        if (attackBonus > 0) sb.append("⚔️ ATK +").append(attackBonus).append("\n");
+        if (defenseBonus > 0) sb.append("🛡️ DEF +").append(defenseBonus).append("\n");
+        if (healthBonus > 0) sb.append("❤️ HP +").append(healthBonus).append("\n");
+        if (dodgeChance > 0) sb.append("💨 Dodge +").append((int)dodgeChance).append("%\n");
+        if (critChance > 0) sb.append("⭐ Crit +").append((int)critChance).append("%\n");
+        if (setBonus != null) sb.append(setBonus.getDescription());
+        return sb.toString();
     }
 
-    public static Builder builder() { return new Builder(); }
+    public static class SetBonus implements Serializable {
+        public enum Type { ATTACK_UP, DEFENSE_UP, HEALTH_UP, DODGE_UP, CRIT_UP }
+        private Type type; 
+        private float magnitude; 
+        private int piecesRequired;
 
-    public static class Builder {
-        private String name;
-        private Type type;
-        private Rarity rarity = Rarity.COMMON;
-        private int attackBonus = 0;
-        private int defenseBonus = 0;
-        private int hpBonus = 0;
-        private String description = "";
-        private int floorFound = 0;
-
-        public Builder() {}
-
-        public Builder(String name, Type type) {
-            this.name = name;
-            this.type = type;
+        public SetBonus(Type type, float magnitude, int piecesRequired) {
+            this.type = type; this.magnitude = magnitude; this.piecesRequired = piecesRequired;
         }
 
-        public Builder name(String name) { this.name = name; return this; }
-        public Builder type(Type type) { this.type = type; return this; }
-        public Builder rarity(Rarity rarity) { if (rarity != null) this.rarity = rarity; return this; }
-        public Builder attackBonus(int bonus) { this.attackBonus = bonus; return this; }
-        public Builder defenseBonus(int bonus) { this.defenseBonus = bonus; return this; }
-        public Builder hpBonus(int bonus) { this.hpBonus = bonus; return this; }
-        public Builder healthBonus(int bonus) { return hpBonus(bonus); }   // alias
-        public Builder description(String desc) { if (desc != null) this.description = desc; return this; }
-        public Builder floorFound(int floor) { this.floorFound = floor; return this; }
+        public String getDescription() {
+            String effect = switch (type) {
+                case ATTACK_UP -> "ATK"; 
+                case DEFENSE_UP -> "DEF"; 
+                case HEALTH_UP -> "HP";
+                case DODGE_UP -> "DODGE"; 
+                case CRIT_UP -> "CRIT";
+            };
+            return "🔥 2-Piece: " + effect + " +" + (int)(magnitude * 100) + "%\n";
+        }
+    }
+
+    public enum SetID {
+        OGRE_SET("Ogre", "👹"), GHOST_SET("Ghost", "👻"), ALIEN_SET("Alien", "👽"),
+        MONSTER_SET("Monster", "👾"), ROBOT_SET("Robot", "🤖"), CLOWN_SET("Clown", "🤡"),
+        SKELETON_SET("Skeleton", "💀"), ZOMBIE_SET("Zombie", "🧟");
+
+        private final String setName; 
+        private final String emoji;
+
+        SetID(String setName, String emoji) { this.setName = setName; this.emoji = emoji; }
+        public String getSetName() { return setName; }
+        public String getEmoji() { return emoji; }
+    }
+
+    public static class Builder {
+        private String name; private ItemType type; private Rarity rarity;
+        private int attackBonus = 0; private int defenseBonus = 0; private int hpBonus = 0;
+        private SetID setID = null;
+
+        public Builder(String name, ItemType type) { this.name = name; this.type = type; }
+        public Builder rarity(Rarity rarity) { this.rarity = rarity; return this; }
+        public Builder attackBonus(int val) { this.attackBonus = val; return this; }
+        public Builder defenseBonus(int val) { this.defenseBonus = val; return this; }
+        public Builder hpBonus(int val) { this.hpBonus = val; return this; }
+        public Builder setID(SetID setID) { this.setID = setID; return this; }
 
         public Equipment build() {
-            // Lenient defaults: LootTable builds items without setting a Type
-            if (name == null || name.isEmpty()) name = "Unknown Item";
-            if (type == null) type = Type.WEAPON;
-            return new Equipment(this);
+            Equipment eq = new Equipment(name, type, rarity != null ? rarity : Rarity.COMMON);
+            eq.attackBonus = this.attackBonus; eq.defenseBonus = this.defenseBonus;
+            eq.healthBonus = this.hpBonus; eq.setID = this.setID;
+            return eq;
         }
     }
 }

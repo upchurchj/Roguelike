@@ -1,358 +1,223 @@
 package com.knightlight.game;
 
-import com.knightlight.game.Player;
-import com.knightlight.game.Enemy;
-import com.knightlight.game.Equipment;
-import com.knightlight.game.ExperienceSystem;
-
-import java.util.*;
-import java.util.concurrent.locks.ReadWriteLock;
-import java.util.concurrent.locks.ReentrantReadWriteLock;
+import android.util.Log;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * Thread-safe combat system for turn-based combat between Player and Enemy.
- * Handles attack resolution, damage calculation, hit chance, and combat flow.
+ * FIXED: Crit chances read from GameBalance (single tuning source).
+ * FIXED: awardRewards clamps floor, never returns early leaving the
+ * player unrewarded, and logs one clear loot outcome per drop.
  */
 public class CombatSystem {
-    private final Random random;
-    private final ReadWriteLock lock = new ReentrantReadWriteLock();
+    private static final String TAG = "CombatSystem";
+
+    private volatile LootTable lootTable;
 
     private Player player;
     private Enemy enemy;
-    private List<String> combatLog;
-    private int round;
-    private boolean isActive;
-    private CombatResult result;
+    private final List<String> combatLog;
+    private volatile String lastLogEntry;
 
-    /**
-     * Private constructor enforces Builder pattern.
-     */
-    private CombatSystem(Builder builder) {
-        this.player = builder.player;
-        this.enemy = builder.enemy;
-        this.random = new Random();
-        this.combatLog = new ArrayList<>();
-        this.round = 0;
-        this.isActive = false;
-        this.result = null;
+    public CombatSystem(Player player, Enemy enemy) {
+        this(player, enemy, null);
     }
 
-    /**
-     * Start a new combat encounter.
-     * @return true if combat successfully initialized
-     */
-    public boolean startCombat() {
-        lock.writeLock().lock();
-        try {
-            if (player == null || enemy == null) {
-                combatLog.add("ERROR: Missing player or enemy");
-                return false;
-            }
-            if (player.getHealth() <= 0 || enemy.getHealth() <= 0) {
-                combatLog.add("ERROR: Combat participants already dead");
-                return false;
-            }
-            isActive = true;
-            round = 0;
-            combatLog.clear();
-            combatLog.add("=== COMBAT START: " + player.getName() + " vs " + enemy.getName() + " ===");
-            return true;
-        } finally {
-            lock.writeLock().unlock();
+    public CombatSystem(Player player, Enemy enemy, LootTable lootTable) {
+        if (player == null) {
+            throw new IllegalArgumentException("Player cannot be null");
         }
-    }
-
-    /**
-     * Execute one round of combat (player acts first, then enemy).
-     * @return true if combat is still active, false if combat ended
-     */
-    public boolean executeRound() {
-        lock.writeLock().lock();
-        try {
-            if (!isActive) {
-                return false;
-            }
-
-            round++;
-            combatLog.add("\n--- Round " + round + " ---");
-
-            // Player attacks first
-            playerAttack();
-
-            if (!isActive) {
-                return false; // Combat ended after player action
-            }
-
-            // Enemy attacks in response
-            enemyAttack();
-
-            // Check for combat end
-            if (player.getHealth() <= 0) {
-                endCombat(CombatResult.DEFEAT);
-                return false;
-            }
-            if (enemy.getHealth() <= 0) {
-                endCombat(CombatResult.VICTORY);
-                return false;
-            }
-
-            return true;
-        } finally {
-            lock.writeLock().unlock();
+        if (enemy == null) {
+            throw new IllegalArgumentException("Enemy cannot be null");
         }
+        this.player = player;
+        this.enemy = enemy;
+        this.lootTable = lootTable;
+        this.combatLog = new CopyOnWriteArrayList<>();
+        this.lastLogEntry = "";
+
+        if (this.lootTable == null) {
+            this.lootTable = LootTable.getInstance();
+            Log.d(TAG, "✅ Auto-connected LootTable singleton in constructor");
+        }
+
+        Log.d(TAG, "CombatSystem initialized: " + player.getName() + " vs " + enemy.getName()
+              + " | LootTable: " + (this.lootTable != null ? "YES" : "NO"));
     }
 
-    /**
-     * Player attacks enemy.
-     */
-    private void playerAttack() {
-        int playerATK = calculatePlayerAttack();
-        int enemyDEF = enemy.getDefense();
+    public void setLootTable(LootTable lootTable) {
+        this.lootTable = (lootTable != null) ? lootTable : LootTable.getInstance();
+    }
 
-        // Calculate hit chance: base 70%, modified by stats
-        double hitChance = 0.70 + (playerATK - enemyDEF) * 0.02;
-        hitChance = Math.max(0.2, Math.min(1.0, hitChance)); // Clamp 20-100%
+    public String getLastLogEntry() { return lastLogEntry; }
+    public List<String> getCombatLog() { return Collections.unmodifiableList(new ArrayList<>(combatLog)); }
+    public Enemy getEnemy() { return enemy; }
 
-        if (random.nextDouble() > hitChance) {
-            combatLog.add(player.getName() + " misses!");
+    private void appendLog(String message) {
+        if (message == null || message.isEmpty()) return;
+        combatLog.add(message);
+        lastLogEntry = message;
+    }
+
+    public void playerAttack() {
+        if (player == null || enemy == null) {
+            Log.w(TAG, "playerAttack called with null player or enemy");
             return;
         }
 
-        // Calculate damage: ATK - DEF/2 + variance
-        int baseDamage = Math.max(1, playerATK - (enemyDEF / 2));
-        int variance = random.nextInt(baseDamage / 2 + 1); // ±25% variance
-        int damage = baseDamage + (random.nextBoolean() ? variance : -variance);
-        damage = Math.max(1, damage);
+        // getAttack()/getArmor() already include equipped gear bonuses
+        int playerAttackVal = player.getAttack();
+        int enemyDefense = enemy.getArmor();
+
+        int damage = calculateDamage(playerAttackVal, enemyDefense);
+        boolean isCritical = SecureRandomUtil.chance(GameBalance.CRIT_CHANCE_PLAYER);
+
+        if (isCritical) {
+            damage *= 2;
+            appendLog("CRITICAL HIT! " + damage + " damage to " + enemy.getName());
+        } else {
+            appendLog("Player attacks " + enemy.getName() + " for " + damage + " damage");
+        }
 
         enemy.takeDamage(damage);
-        combatLog.add(player.getName() + " attacks for " + damage + " damage! " +
-                "(Enemy HP: " + Math.max(0, enemy.getHealth()) + ")");
+        if (enemy.getCurrentHealth() <= 0) {
+            enemy.setDefeated(true);
+            appendLog(enemy.getName() + " has been defeated!");
+        }
     }
 
-    /**
-     * Enemy attacks player.
-     */
-    private void enemyAttack() {
-        int enemyATK = enemy.getAttack();
-        int playerDEF = calculatePlayerDefense();
+    public void enemyAttack() { enemyAttack(1.0f); }
 
-        // Calculate hit chance: base 65%, modified by stats
-        double hitChance = 0.65 + (enemyATK - playerDEF) * 0.01;
-        hitChance = Math.max(0.15, Math.min(0.95, hitChance)); // Clamp 15-95%
-
-        if (random.nextDouble() > hitChance) {
-            combatLog.add(enemy.getName() + " misses!");
+    public void enemyAttack(float damageMultiplier) {
+        if (player == null || enemy == null) {
+            Log.w(TAG, "enemyAttack called with null player or enemy");
+            return;
+        }
+        if (enemy.getCurrentHealth() <= 0 || !enemy.isAlive()) {
+            Log.w(TAG, "enemyAttack called on dead enemy");
             return;
         }
 
-        // Calculate damage: ATK - DEF/2 + variance
-        int baseDamage = Math.max(1, enemyATK - (playerDEF / 2));
-        int variance = random.nextInt(baseDamage / 2 + 1);
-        int damage = baseDamage + (random.nextBoolean() ? variance : -variance);
-        damage = Math.max(1, damage);
+        int damage = calculateDamage(enemy.getAttack(), player.getArmor());
+        boolean isCritical = SecureRandomUtil.chance(GameBalance.CRIT_CHANCE_ENEMY);
+        if (isCritical) damage *= 2;
+        if (damageMultiplier != 1.0f) {
+            damage = Math.max(1, Math.round(damage * damageMultiplier));
+        }
+
+        if (isCritical) {
+            appendLog("CRITICAL! " + enemy.getName() + " strikes for " + damage + "!");
+        } else {
+            appendLog(enemy.getName() + " attacks for " + damage + " damage");
+        }
 
         player.takeDamage(damage);
-        combatLog.add(enemy.getName() + " attacks for " + damage + " damage! " +
-                "(Player HP: " + Math.max(0, player.getHealth()) + ")");
-    }
-
-    /**
-     * Calculate player's effective attack including equipment bonuses.
-     */
-    private int calculatePlayerAttack() {
-        int baseATK = player.getAttack();
-        int equipmentBonus = player.getInventory().getTotalAttackBonus();
-        return baseATK + equipmentBonus;
-    }
-
-    /**
-     * Calculate player's effective defense including equipment bonuses.
-     */
-    private int calculatePlayerDefense() {
-        int baseDEF = player.getDefense();
-        int equipmentBonus = player.getInventory().getTotalDefenseBonus();
-        return baseDEF + equipmentBonus;
-    }
-
-    /**
-     * End combat and resolve rewards/penalties.
-     */
-    private void endCombat(CombatResult result) {
-        this.result = result;
-        isActive = false;
-
-        if (result == CombatResult.VICTORY) {
-            combatLog.add("\n=== VICTORY ===");
-            combatLog.add(player.getName() + " defeated " + enemy.getName() + "!");
-
-            // Award experience
-            int xpReward = enemy.getExperienceReward();
-            player.addExperience(xpReward);
-            combatLog.add("Gained " + xpReward + " experience!");
-        } else if (result == CombatResult.DEFEAT) {
-            combatLog.add("\n=== DEFEAT ===");
-            combatLog.add(player.getName() + " was defeated by " + enemy.getName() + "!");
-        } else if (result == CombatResult.FLED) {
-            combatLog.add("\n=== FLED ===");
-            combatLog.add(player.getName() + " successfully fled!");
+        if (player.getCurrentHealth() <= 0) {
+            appendLog("Player has been defeated!");
         }
     }
 
+    private int calculateDamage(int attack, int defense) {
+        int base = attack - (int) (defense * GameBalance.DEFENSE_REDUCTION_MULTIPLIER);
+        int spread = Math.max(1, Math.abs(base) / 4);
+        int variance = SecureRandomUtil.nextInt(spread * 2 + 1) - spread; // -25% .. +25%
+        return Math.max(1, base + variance);
+    }
+
+    public void awardRewards(Player player) {
+        awardRewards(player, 1);
+    }
+
     /**
-     * Attempt to flee from combat.
-     * Success chance: 40% base, modified by player level vs enemy level.
-     * @return true if flee successful
+     * Awards XP, gold, and loot for defeating this battle's enemy.
+     * LOOT_DROP_CHANCE is honored unless DEBUG_FORCE_LOOT is true or the
+     * enemy is a boss (guaranteed drop).
      */
-    public boolean attemptFlee() {
-        lock.writeLock().lock();
+    public void awardRewards(Player player, int floorNumber) {
+        if (player == null || enemy == null) {
+            Log.w(TAG, "awardRewards called with null player or enemy");
+            return;
+        }
+
+        int floor = Math.max(1, Math.min(floorNumber, 99));
+
+        // --- XP ---
+        int scaledXp = enemy.getExperienceReward() + (floor * 10);
+        int gold = enemy.getGoldReward();
+
+        Log.d(TAG, "=== AWARDING REWARDS === Enemy: " + enemy.getName()
+              + " | XP=" + scaledXp + " | Gold=" + gold + " | Floor=" + floor);
+
+        int levelsGained = player.addExperience(scaledXp);
+        player.addGold(gold);
+
+        appendLog("+" + scaledXp + " XP, +" + gold + " gold");
+        if (levelsGained > 0) {
+            appendLog("⬆️ LEVEL UP! Now level " + player.getLevel());
+        }
+
+        // --- Loot ---
+        if (lootTable == null) {
+            lootTable = LootTable.getInstance();
+        }
+        if (lootTable == null) {
+            Log.e(TAG, "❌ LootTable unavailable — skipping loot");
+            return;
+        }
+
+        boolean shouldDrop = enemy.isBoss()
+                || GameBalance.DEBUG_FORCE_LOOT
+                || SecureRandomUtil.chance(GameBalance.LOOT_DROP_CHANCE);
+
+        if (!shouldDrop) {
+            Log.d(TAG, "No loot (drop chance " + GameBalance.LOOT_DROP_CHANCE + ")");
+            return;
+        }
+
+        Equipment item = null;
         try {
-            if (!isActive) {
-                return false;
-            }
+            item = lootTable.generateLoot(floor, 0.5);
+        } catch (Exception e) {
+            Log.e(TAG, "generateLoot() threw exception: " + e.getMessage(), e);
+        }
+        if (item == null) {
+            item = new Equipment("Rusty Sword", ItemType.WEAPON, Rarity.COMMON);
+        }
 
-            double fleeChance = 0.40 + (player.getLevel() - enemy.getLevel()) * 0.05;
-            fleeChance = Math.max(0.1, Math.min(0.9, fleeChance)); // Clamp 10-90%
+        Log.d(TAG, "Generated loot: " + item.getName() + " [" + item.getRarity() + "]");
 
-            if (random.nextDouble() <= fleeChance) {
-                endCombat(CombatResult.FLED);
-                combatLog.add("Fled successfully!");
-                return true;
+        InventorySystem playerInv = player.getInventory();
+        if (playerInv == null) {
+            playerInv = new InventorySystem();
+            player.setInventory(playerInv);
+        }
+
+        boolean added = playerInv.addEquipmentWithAutoEquip(item);
+        if (added) {
+            boolean wasEquipped = playerInv.getEquipped(item.getType()) == item;
+            appendLog("💎 Found " + item.getName() + " (" + item.getRarity() + ")!");
+            if (wasEquipped) {
+                appendLog("✨ AUTO-EQUIPPED to " + item.getType().getDisplayName() + " slot!");
             } else {
-                combatLog.add("Failed to flee!");
-                // Still execute enemy attack for failed flee attempt
-                enemyAttack();
-                if (player.getHealth() <= 0) {
-                    endCombat(CombatResult.DEFEAT);
-                }
-                return false;
+                appendLog("📦 Added to backpack");
             }
-        } finally {
-            lock.writeLock().unlock();
+            player.recalculateStatsFromEquipment();
+        } else {
+            appendLog("📦 Inventory full! " + item.getName() + " queued.");
+            player.addPendingLoot(item);
         }
+
+        Log.d(TAG, "=== REWARDS DONE === Lvl=" + player.getLevel()
+              + " XP=" + player.getExperience() + " Gold=" + player.getGoldCollected()
+              + " | Backpack=" + playerInv.getItemCount()
+              + " Equipped=" + playerInv.getEquippedItems().size()
+              + " Pending=" + player.getPendingLoot().size());
     }
 
-    /**
-     * Get combat result (VICTORY, DEFEAT, FLED, or null if ongoing).
-     */
-    public CombatResult getResult() {
-        lock.readLock().lock();
-        try {
-            return result;
-        } finally {
-            lock.readLock().unlock();
-        }
-    }
-
-    /**
-     * Check if combat is still active.
-     */
-    public boolean isActive() {
-        lock.readLock().lock();
-        try {
-            return isActive;
-        } finally {
-            lock.readLock().unlock();
-        }
-    }
-
-    /**
-     * Get current combat round number.
-     */
-    public int getRound() {
-        lock.readLock().lock();
-        try {
-            return round;
-        } finally {
-            lock.readLock().unlock();
-        }
-    }
-
-    /**
-     * Get combat log as immutable list.
-     */
-    public List<String> getCombatLog() {
-        lock.readLock().lock();
-        try {
-            return new ArrayList<>(combatLog);
-        } finally {
-            lock.readLock().unlock();
-        }
-    }
-
-    /**
-     * Get last combat log entry.
-     */
-    public String getLastLogEntry() {
-        lock.readLock().lock();
-        try {
-            return combatLog.isEmpty() ? "" : combatLog.get(combatLog.size() - 1);
-        } finally {
-            lock.readLock().unlock();
-        }
-    }
-
-    /**
-     * Get full combat log as formatted string.
-     */
-    public String getFullLog() {
-        lock.readLock().lock();
-        try {
-            return String.join("\n", combatLog);
-        } finally {
-            lock.readLock().unlock();
-        }
-    }
-
-    /**
-     * Combat result enumeration.
-     */
-    public enum CombatResult {
-        VICTORY,
-        DEFEAT,
-        FLED;
-
-        @Override
-        public String toString() {
-            return name().charAt(0) + name().substring(1).toLowerCase();
-        }
-    }
-
-    /**
-     * Builder for CombatSystem.
-     */
-    public static class Builder {
-        private Player player;
-        private Enemy enemy;
-
-        public Builder() {}
-
-        public Builder player(Player player) {
-            this.player = player;
-            return this;
-        }
-
-        public Builder enemy(Enemy enemy) {
-            this.enemy = enemy;
-            return this;
-        }
-
-        public CombatSystem build() {
-            return new CombatSystem(this);
-        }
-    }
-
-    public static Builder builder() {
-        return new Builder();
-    }
-
-    @Override
-    public String toString() {
-        lock.readLock().lock();
-        try {
-            return String.format("CombatSystem{round=%d, active=%s, result=%s}",
-                    round, isActive, result);
-        } finally {
-            lock.readLock().unlock();
-        }
+    public boolean isVictory() {
+        if (enemy == null) return false;
+        return (enemy.getCurrentHealth() <= 0) || !enemy.isAlive();
     }
 }

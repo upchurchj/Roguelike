@@ -1,159 +1,76 @@
 package com.knightlight.game;
 
-import java.util.Random;
 import android.util.Log;
+import java.io.Serializable;
 
-public class Battle {
-    public enum Action { ATTACK, DEFEND, ITEM, RUN }
-    public enum State { PLAYER_TURN, ENEMY_TURN, VICTORY, DEFEAT, FLED }
+public class Battle implements Serializable {
+    private static final long serialVersionUID = 2L;
+    private static final String TAG = "Battle";
+
+    public enum State {
+        PLAYER_TURN, ENEMY_TURN, VICTORY, DEFEAT, FLED
+    }
+
+    public enum Action {
+        ATTACK, USE_POTION, RUN, DEFEND
+    }
 
     private Player player;
     private Enemy enemy;
+    private transient CombatSystem combatSystem;
+    private transient Dungeon dungeon;
     private State state;
     private String lastMessage;
-    private boolean defending;
-    private Random random;
-    private final Object stateLock = new Object();
+    private final transient Object stateLock = new Object();
+    private static final float DEFEND_DAMAGE_MULTIPLIER = 0.5f;
+    private transient boolean defending;
 
     public Battle(Player player, Enemy enemy) {
-        if (player == null || enemy == null) {
-            Log.e("Battle", "Battle constructor called with null player or enemy");
-            throw new IllegalArgumentException("Player and Enemy cannot be null");
+        this(player, enemy, null);
+    }
+
+    public Battle(Player player, Enemy enemy, Dungeon dungeon) {
+        if (player == null) {
+            throw new IllegalArgumentException("Player cannot be null");
+        }
+        if (enemy == null) {
+            throw new IllegalArgumentException("Enemy cannot be null");
         }
         this.player = player;
         this.enemy = enemy;
+        this.dungeon = dungeon;
+        this.combatSystem = new CombatSystem(player, enemy);
         this.state = State.PLAYER_TURN;
-        this.defending = false;
-        this.lastMessage = "Battle started!";
-        this.random = new Random(System.nanoTime());
+        this.lastMessage = "Battle started! " + enemy.getName() + " appears!";
+        Log.d(TAG, "Battle init: Player Lvl " + player.getLevel()
+            + " vs " + enemy.getName() + " HP:" + enemy.getCurrentHealth());
     }
 
-    public void playerAction(Action action) {
-        if (action == null) {
-            Log.w("Battle", "playerAction called with null action");
-            return;
-        }
-
-        synchronized (stateLock) {
-            if (state != State.PLAYER_TURN) {
-                Log.w("Battle", "playerAction called when state is " + state);
-                return;
+    public Object readResolve() {
+        if (player != null && enemy != null) {
+            this.combatSystem = new CombatSystem(player, enemy);
+            if (this.state == null) {
+                this.state = State.PLAYER_TURN;
             }
-            defending = false;
-
-            switch (action) {
-                case ATTACK:
-                    playerAttack();
-                    break;
-                case DEFEND:
-                    defending = true;
-                    lastMessage = "You brace for impact!";
-                    break;
-                case ITEM:
-                    usePotion();
-                    break;
-                case RUN:
-                    if (random.nextDouble() < 0.5) {
-                        state = State.FLED;
-                        lastMessage = "You escaped!";
-                        return;
-                    } else {
-                        lastMessage = "Couldn't escape!";
-                    }
-                    break;
+            if (this.lastMessage == null) {
+                this.lastMessage = "Battle resumed.";
             }
-
-            if (state != State.FLED && state != State.VICTORY) {
-                state = State.ENEMY_TURN;
-            }
-        }
-    }
-
-    public void enemyTurn() {
-        synchronized (stateLock) {
-            if (state != State.ENEMY_TURN) {
-                Log.w("Battle", "enemyTurn called when state is " + state);
-                return;
-            }
-
-            enemyAttack();
-
-            if (player.getHealth() <= 0) {
-                state = State.DEFEAT;
-                lastMessage = "You were defeated...";
-            } else {
-                defending = false;
-                state = State.PLAYER_TURN;
-            }
-        }
-    }
-
-    private void playerAttack() {
-        // Damage range: 8-12 (base 8, variance 0-4)
-        int baseDamage = 8;
-        int variance = random.nextInt(5);
-        int damage = baseDamage + variance;
-        enemy.takeDamage(damage);
-        lastMessage = "You deal " + damage + " damage!";
-
-        if (!enemy.isAlive()) {
-            state = State.VICTORY;
-            int goldReward = enemy.getGoldReward();
-            player.addGold(goldReward);
-            lastMessage = "Victory! You gained " + goldReward + " gold!";
-
-            if (enemy.isBoss()) {
-                int bossBonus = 50;
-                player.addGold(bossBonus);
-                lastMessage += " (Boss bonus: +" + bossBonus + " gold!)";
-            }
-        }
-    }
-
-    private void enemyAttack() {
-        int enemyAttackPower = enemy.getAttack();
-        int baseDamage = enemyAttackPower;
-        int variance = random.nextInt(3);
-        int damage = baseDamage + variance;
-
-        if (defending) {
-            damage = Math.max(1, damage / 2);
-            lastMessage = "Enemy deals " + damage + " damage (reduced)!";
         } else {
-            lastMessage = "Enemy deals " + damage + " damage!";
+            Log.w(TAG, "readResolve: null player/enemy, marking battle ended");
+            this.state = State.VICTORY;
         }
-
-        player.takeDamage(damage);
+        return this;
     }
 
-    private void usePotion() {
-        if (player.getHealthPotions() > 0) {
-            int healAmount = 30;
-            int oldHealth = player.getHealth();
-            player.heal(healAmount);
-            int actualHealed = player.getHealth() - oldHealth;
-            player.usePotion();
-            lastMessage = "You healed " + actualHealed + " HP!";
-            // Transition to ENEMY_TURN after using potion
-            state = State.ENEMY_TURN;
-        } else {
-            lastMessage = "No potions left!";
-            // Stay in PLAYER_TURN; allow player to retry with ATTACK, DEFEND, or RUN
-        }
-    }
+    public Player getPlayer() { return player; }
+    public Enemy getEnemy() { return enemy; }
+    public Dungeon getDungeon() { return dungeon; }
+    public void setDungeon(Dungeon dungeon) { this.dungeon = dungeon; }
 
     public State getState() {
         synchronized (stateLock) {
             return state;
         }
-    }
-
-    public Player getPlayer() {
-        return player;
-    }
-
-    public Enemy getEnemy() {
-        return enemy;
     }
 
     public String getLastMessage() {
@@ -162,9 +79,120 @@ public class Battle {
         }
     }
 
-    public boolean isDefending() {
+    public CombatSystem getCombatSystem() { return combatSystem; }
+
+    public void playerAction(Action action) {
+        switch (action) {
+            case ATTACK:
+                playerAttack();
+                break;
+            case USE_POTION:
+                playerUsePotion();
+                break;
+            case RUN:
+                playerRun();
+                break;
+            case DEFEND:
+                playerDefend();
+                break;
+        }
+    }
+
+    public void playerAttack() {
+        if (getState() != State.PLAYER_TURN) {
+            Log.w(TAG, "playerAttack called outside PLAYER_TURN");
+            return;
+        }
+        combatSystem.playerAttack();
+
+        if (enemy.isDefeated() || enemy.getCurrentHealth() <= 0) {
+            if (dungeon != null && enemy != null) {
+                int enemyX = enemy.getX();
+                int enemyY = enemy.getY();
+                Log.d(TAG, "Removing defeated enemy from grid at (" + enemyX + "," + enemyY + ")");
+                dungeon.setTile(enemyX, enemyY, Dungeon.TILE_FLOOR);
+            }
+            setState(State.VICTORY, "Victory! " + enemy.getName() + " defeated!");
+        } else {
+            setState(State.ENEMY_TURN, enemy.getName() + " prepares to strike...");
+        }
+    }
+
+    public void playerDefend() {
+        if (getState() != State.PLAYER_TURN) {
+            Log.w(TAG, "playerDefend called outside PLAYER_TURN");
+            return;
+        }
+        defending = true;
+        setState(State.ENEMY_TURN, "Player braces for impact!");
+    }
+
+    public void playerRun() {
+        if (getState() != State.PLAYER_TURN) {
+            Log.w(TAG, "playerRun called outside PLAYER_TURN");
+            return;
+        }
+        // FIXED: flee rate from GameBalance instead of a hardcoded 0.40
+        boolean fled = SecureRandomUtil.chance(GameBalance.FLEE_SUCCESS_RATE);
+        if (fled) {
+            setState(State.FLED, "Successfully escaped!");
+        } else {
+            setState(State.ENEMY_TURN, "Failed to escape! " + enemy.getName() + " attacks!");
+        }
+    }
+
+    public void playerUsePotion() {
+        if (getState() != State.PLAYER_TURN) {
+            Log.w(TAG, "playerUsePotion called outside PLAYER_TURN");
+            return;
+        }
+        boolean used = player.usePotion();
+        if (used) {
+            setState(State.ENEMY_TURN, "Player healed! " + enemy.getName() + " approaches...");
+        } else {
+            synchronized (stateLock) {
+                lastMessage = "Already at full health!";
+            }
+        }
+    }
+
+    public void enemyTurn() {
+        if (getState() != State.ENEMY_TURN) {
+            Log.w(TAG, "enemyTurn called outside ENEMY_TURN");
+            return;
+        }
+        if (enemy.getCurrentHealth() <= 0 || enemy.isDefeated()) {
+            if (dungeon != null) {
+                dungeon.setTile(enemy.getX(), enemy.getY(), Dungeon.TILE_FLOOR);
+            }
+            setState(State.VICTORY, enemy.getName() + " has fallen!");
+            return;
+        }
+
+        boolean wasDefending = defending;
+        defending = false;
+        combatSystem.enemyAttack(wasDefending ? DEFEND_DAMAGE_MULTIPLIER : 1.0f);
+
+        if (player.getCurrentHealth() <= 0) {
+            setState(State.DEFEAT, "You have been defeated...");
+        } else {
+            setState(State.PLAYER_TURN, "Your move.");
+        }
+    }
+
+    public boolean isOver() {
+        State s = getState();
+        return s == State.VICTORY || s == State.DEFEAT || s == State.FLED;
+    }
+
+    private void setState(State newState, String message) {
         synchronized (stateLock) {
-            return defending;
+            if (state == State.VICTORY || state == State.DEFEAT || state == State.FLED) {
+                Log.w(TAG, "Ignoring transition from terminal state " + state + " to " + newState);
+                return;
+            }
+            this.state = newState;
+            this.lastMessage = message;
         }
     }
 }
