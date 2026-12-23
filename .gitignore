@@ -42,3 +42,10 @@ phi3_test.py
 *.swo
 *~
 .DS_Store
+
+# Session dumps and scratch
+code-dump.txt
+src.bak-*/
+*.corrupt-*
+apply-fixes*.sh
+dump.sh
