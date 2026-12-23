@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- API <= 30. KLS2 saves are HMAC-keyed in AndroidKeyStore, which is never
+     backed up, so a restored save would fail verification anyway. -->
+<full-backup-content>
+    <exclude domain="file" path="." />
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="database" path="." />
+</full-backup-content>
