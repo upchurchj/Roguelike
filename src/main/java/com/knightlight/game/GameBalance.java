@@ -63,11 +63,29 @@ public final class GameBalance {
 
     // ===== LOOT & ECONOMY =====
     public static final double LOOT_DROP_CHANCE = 0.30;
-    public static final int INVENTORY_CAPACITY = 50;
+    public static final int INVENTORY_CAPACITY = 50; // legacy flat cap, kept for save compat
+    public static final int ITEMS_PER_SLOT_CAP = 15;  // per ItemType backpack limit
+    public static final float SALVAGE_RATE = 0.27f;   // fraction of merchantPrice paid on salvage
+
+    // ===== NPCs: FORGE & MERCHANT =====
+    public static final int FORGE_BASE_COST = 50;
+    public static final int FORGE_COST_STEP = 50;
+    public static final int MERCHANT_OFFER_COUNT = 5;
+    public static final int MERCHANT_BASE_PRICE = 40;
+    public static final int MERCHANT_PRICE_PER_FLOOR = 10;
+    public static final int MERCHANT_PRICE_PER_TIER = 20;
+
+    /** Points the player may allocate per level on the level-up screen. */
+    public static final int LEVEL_UP_POINTS_PER_LEVEL = 3;
+    public static final int FORGE_MAX_UPGRADES = 10;
+    public static final int UPGRADE_ATTACK_PER_LEVEL = 2;
+    public static final int UPGRADE_DEFENSE_PER_LEVEL = 1;
+    public static final int UPGRADE_HEALTH_PER_LEVEL = 5;
     public static final int EQUIPMENT_SLOTS = 10;
 
     // ===== DEBUG =====
     /** Was hardcoded true — caused a 100% drop rate. Keep false for release. */
-    public static final boolean DEBUG_FORCE_LOOT = false;
-    public static final boolean DEBUG_MODE = false;
+    // Release safety is structural: see src/debug and src/release DebugConfig.
+    public static final boolean DEBUG_FORCE_LOOT = DebugConfig.FORCE_LOOT;
+    public static final boolean DEBUG_MODE = DebugConfig.DEBUG_MODE;
 }

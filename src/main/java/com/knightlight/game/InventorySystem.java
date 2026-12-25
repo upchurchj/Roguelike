@@ -42,6 +42,30 @@ public class InventorySystem implements Serializable {
             && item.getType().getSlotId() == ItemType.SLOT_ARTIFACT;
     }
 
+    /** Backpack item count for one ItemType (equipped pieces excluded). */
+    public int countByType(ItemType type) {
+        if (type == null || inventory == null) return 0;
+        int n = 0;
+        for (Equipment e : inventory) {
+            if (e != null && e.getType() == type) n++;
+        }
+        return n;
+    }
+
+    /** Per-type backpack cap: 15 for gear, 3 for artifacts (prism shards). */
+    public int capFor(ItemType type) {
+        return (type == ItemType.ARTIFACT) ? 3 : GameBalance.ITEMS_PER_SLOT_CAP;
+    }
+
+    /** True while this item's slot still has room (per-type cap, not flat total). */
+    public boolean canAdd(Equipment item) {
+        return item != null && countByType(item.getType()) < capFor(item.getType());
+    }
+
+    public boolean isFullFor(ItemType type) {
+        return countByType(type) >= capFor(type);
+    }
+
     /**
      * Puts an artifact into its slot. If a DIFFERENT artifact already occupies
      * the slot, that one is shelved to the backpack first; if the backpack is
@@ -50,7 +74,7 @@ public class InventorySystem implements Serializable {
     private boolean equipArtifactSafely(Equipment item) {
         Equipment existing = equipmentSlots.get(ItemType.SLOT_ARTIFACT);
         if (existing != null && existing != item) {
-            if (inventory.size() >= maxItemCapacity) {
+            if (!canAdd(existing)) {
                 android.util.Log.w("InventorySystem",
                     "⚠️ FULL - cannot shelve artifact " + existing.getName()
                         + ", refusing " + item.getName());
@@ -69,7 +93,7 @@ public class InventorySystem implements Serializable {
         if (isArtifact(item)) {
             return equipArtifactSafely(item);
         }
-        if (inventory.size() >= maxItemCapacity) return false;
+        if (!canAdd(item)) return false;
         return inventory.add(item);
     }
 
@@ -137,7 +161,8 @@ public class InventorySystem implements Serializable {
 
         if (!upgrade) {
             // Not an upgrade (or auto-equip is off) — keep it, never displace what is worn.
-            if (inventory.size() < maxItemCapacity) {
+            // PER_TYPE_CAP_DONE
+            if (canAdd(item)) {
                 inventory.add(item);
                 android.util.Log.d("InventorySystem", "🎒 STASHED: " + item.getName()
                     + (autoEquipBest ? " (not an upgrade)" : " (auto-equip best OFF)"));
@@ -149,7 +174,7 @@ public class InventorySystem implements Serializable {
         }
 
         // Upgrade — only swap if there is room to shelve the old item
-        if (inventory.size() < maxItemCapacity) {
+        if (canAdd(currentlyEquipped)) {
             equipmentSlots.put(type.getSlotId(), item);
             if (currentlyEquipped != null) inventory.add(currentlyEquipped);
             android.util.Log.d("InventorySystem", "⬆️ UPGRADED: " + item.getName()
@@ -175,7 +200,7 @@ public class InventorySystem implements Serializable {
         if (toEquip.getType().getSlotId() != type.getSlotId()) return false;
 
         Equipment previouslyEquipped = equipmentSlots.get(type.getSlotId());
-        if (previouslyEquipped != null && inventory.size() > maxItemCapacity) {
+        if (previouslyEquipped != null && countByType(type) - 1 >= capFor(type)) {
             // Defensive only: cannot safely shelve the old item.
             android.util.Log.w("InventorySystem",
                 "⚠️ equip refused: backpack over capacity, would lose "
@@ -185,7 +210,7 @@ public class InventorySystem implements Serializable {
 
         equipmentSlots.put(type.getSlotId(), toEquip);
         inventory.remove(index);
-        if (previouslyEquipped != null && inventory.size() < maxItemCapacity) {
+        if (previouslyEquipped != null && countByType(type) < capFor(type)) {
             inventory.add(previouslyEquipped);
         }
         return true;
@@ -209,7 +234,7 @@ public class InventorySystem implements Serializable {
         if (type == null) return false;
         Equipment toUnequip = equipmentSlots.get(type.getSlotId());
         if (toUnequip == null) return false;
-        if (inventory.size() >= maxItemCapacity) return false;
+        if (!canAdd(toUnequip)) return false;
 
         inventory.add(toUnequip);
         equipmentSlots.remove(type.getSlotId());

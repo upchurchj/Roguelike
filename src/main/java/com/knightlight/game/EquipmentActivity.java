@@ -18,6 +18,7 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import java.util.HashMap;
 import java.util.Map;
+import androidx.core.content.IntentCompat;
 
 public class EquipmentActivity extends Activity {
     private static final String TAG = "EquipmentActivity";
@@ -106,7 +107,7 @@ public class EquipmentActivity extends Activity {
 
         if (player == null) {
             Log.w(TAG, "Live player unavailable - falling back to Intent copy");
-            player = (Player) getIntent().getSerializableExtra("player");
+            player = IntentCompat.getSerializableExtra(getIntent(), "player", Player.class);
         }
 
         if (player == null) {
@@ -379,10 +380,14 @@ public class EquipmentActivity extends Activity {
             }
             if (nameView != null) {
                 String displayName = equipment.getName();
-                if (displayName != null && displayName.length() > 12) {
-                    displayName = displayName.substring(0, 10) + "..";
+                if (displayName == null) displayName = "";
+                int forgeLv = equipment.getUpgradeCount();
+                String prefix = forgeLv > 0 ? "\u2692" + forgeLv + " " : "";
+                int room = 14 - prefix.length();
+                if (displayName.length() > room) {
+                    displayName = displayName.substring(0, Math.max(1, room - 2)) + "..";
                 }
-                nameView.setText(displayName);
+                nameView.setText(prefix + displayName);
                 nameView.setTextColor(rarityColor);
                 nameView.setVisibility(View.VISIBLE);
             }

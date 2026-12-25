@@ -1,3 +1,4 @@
+// KL-QOL-FIX
 package com.knightlight.game;
 
 import android.util.Log;
@@ -82,6 +83,12 @@ public class CombatSystem {
         }
 
         enemy.takeDamage(damage);
+        if (player.getLifeStealChance() > 0 && damage > 0) {
+            int before = player.getCurrentHealth();
+            player.heal(Math.max(1, damage * player.getLifeStealChance() / 100));
+            int gained = player.getCurrentHealth() - before;
+            if (gained > 0) appendLog("\uD83E\uDE78 Life Steal healed " + gained + " HP");
+        }
         if (enemy.getCurrentHealth() <= 0) {
             enemy.setDefeated(true);
             appendLog(enemy.getName() + " has been defeated!");
@@ -158,6 +165,17 @@ public class CombatSystem {
             appendLog("⬆️ LEVEL UP! Now level " + player.getLevel());
         }
 
+        // Prism shard from unicorn (special drop)
+        if (enemy.getType() != null && enemy.getType().isSpecialDrop()) {
+            int piece = MetaProgression.grantPrismShard();
+            if (piece > 0) appendLog("🌟 Prism Shard " + piece + "/3 obtained!");
+            else {
+                MetaProgression.grantPrismKey();
+                appendLog("🔑 Prism Shards complete — Prism Key obtained (keys: "
+                        + MetaProgression.getPrismKeyCount() + ")");
+            }
+        }
+
         // --- Loot ---
         if (lootTable == null) {
             lootTable = LootTable.getInstance();
@@ -178,7 +196,8 @@ public class CombatSystem {
 
         Equipment item = null;
         try {
-            item = lootTable.generateLoot(floor, 0.5);
+            item = lootTable.generateLoot(floor, 0.5, player.getRarityDropBonus(),
+                    LootTable.qualityShiftFor(enemy != null ? enemy.getType() : null));
         } catch (Exception e) {
             Log.e(TAG, "generateLoot() threw exception: " + e.getMessage(), e);
         }

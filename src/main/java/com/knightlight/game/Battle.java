@@ -1,3 +1,4 @@
+// KL-STAIRS-FIX
 package com.knightlight.game;
 
 import android.util.Log;
@@ -106,11 +107,14 @@ public class Battle implements Serializable {
         combatSystem.playerAttack();
 
         if (enemy.isDefeated() || enemy.getCurrentHealth() <= 0) {
-            if (dungeon != null && enemy != null) {
+            if (dungeon != null) {
                 int enemyX = enemy.getX();
                 int enemyY = enemy.getY();
                 Log.d(TAG, "Removing defeated enemy from grid at (" + enemyX + "," + enemyY + ")");
-                dungeon.setTile(enemyX, enemyY, Dungeon.TILE_FLOOR);
+                // Only clear a boss tile; never erase stairs or other special tiles.
+                if (dungeon.getTile(enemyX, enemyY) == Dungeon.TILE_BOSS) {
+                    dungeon.setTile(enemyX, enemyY, Dungeon.TILE_FLOOR);
+                }
             }
             setState(State.VICTORY, "Victory! " + enemy.getName() + " defeated!");
         } else {
@@ -163,7 +167,11 @@ public class Battle implements Serializable {
         }
         if (enemy.getCurrentHealth() <= 0 || enemy.isDefeated()) {
             if (dungeon != null) {
-                dungeon.setTile(enemy.getX(), enemy.getY(), Dungeon.TILE_FLOOR);
+                int ex = enemy.getX(), ey = enemy.getY();
+                // Only clear a boss tile; never erase stairs or other special tiles.
+                if (dungeon.getTile(ex, ey) == Dungeon.TILE_BOSS) {
+                    dungeon.setTile(ex, ey, Dungeon.TILE_FLOOR);
+                }
             }
             setState(State.VICTORY, enemy.getName() + " has fallen!");
             return;

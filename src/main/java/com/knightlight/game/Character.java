@@ -13,6 +13,8 @@ public class Character implements Serializable {
     protected int armor;
     protected int dodgeChance;
     protected int criticalChance;
+    protected int lifeStealChance;
+    protected int rarityDropBonus;
 
     public Character(int x, int y, int maxHealth, int attack) {
         this.x = x;
@@ -23,6 +25,8 @@ public class Character implements Serializable {
         this.armor = 0;
         this.dodgeChance = 0;
         this.criticalChance = 0;
+        this.lifeStealChance = 0;
+        this.rarityDropBonus = 0;
     }
 
     public int getX() { return x; }
@@ -50,6 +54,12 @@ public class Character implements Serializable {
 
     public int getCriticalChance() { return criticalChance; }
     public void setCriticalChance(int crit) { this.criticalChance = crit; }
+
+    public int getLifeStealChance() { return lifeStealChance; }
+    public void setLifeStealChance(int v) { this.lifeStealChance = v; }
+
+    public int getRarityDropBonus() { return rarityDropBonus; }
+    public void setRarityDropBonus(int v) { this.rarityDropBonus = v; }
 
     public void takeDamage(int damage) { this.currentHealth = Math.max(0, currentHealth - damage); }
     public void heal(int amount) { this.currentHealth = Math.min(maxHealth, currentHealth + amount); }

@@ -145,7 +145,14 @@ public class SoundManager {
                     .build();
             } else {
                 // Legacy fallback for API < 21 (Android 4.4 and below)
-                soundPool = new SoundPool(maxStreams, streamType, latencyBonus);
+                AudioAttributes soundAttrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+                soundPool = new SoundPool.Builder()
+                        .setMaxStreams(maxStreams)
+                        .setAudioAttributes(soundAttrs)
+                        .build();
             }
 
             initialized = true;

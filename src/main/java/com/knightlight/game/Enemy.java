@@ -1,12 +1,14 @@
 package com.knightlight.game;
 
 import java.io.Serializable;
+import java.util.List;
 import android.util.Log;
 
 public class Enemy extends Character implements Serializable {
     private static final long serialVersionUID = 1L;
 
     private transient Dungeon dungeon;
+    private transient List<Enemy> allEnemies;
     private String name;
     private String id;
     private int goldReward;
@@ -45,8 +47,8 @@ public class Enemy extends Character implements Serializable {
                  String name, int armor, int dodge, int critChance) {
         super(x, y, maxHealth, attack);
         this.dungeon = dungeon;
-        this.enemyType = EnemyType.OGRE;
-        this.name = name != null ? name : EnemyType.OGRE.getEmoji();
+        this.enemyType = EnemyType.DRAGON;
+        this.name = name != null ? name : EnemyType.DRAGON.getEmoji();
         this.id = this.name + "_" + System.nanoTime();
         this.armor = armor;
         this.dodgeChance = dodge;
@@ -164,16 +166,24 @@ public class Enemy extends Character implements Serializable {
     /**
      * Check if tile is occupied by another enemy
      */
+    /**
+     * Check if tile is occupied by another living enemy.
+     * FIX: was a stub returning false, which let enemies stack.
+     */
     private boolean isTileOccupiedByEnemy(int x, int y) {
-        if (dungeon == null) return false;
-        
-        // Check if another enemy is at this position
-        // Note: In actual implementation, this would check a global enemy list
-        // For now, return false to allow movement (basic version)
+        if (allEnemies == null) return false;
+        for (Enemy e : allEnemies) {
+            if (e != null && e != this && !e.isDead()
+                    && e.getX() == x && e.getY() == y) {
+                return true;
+            }
+        }
         return false;
     }
 
     public void setDefeated(boolean defeated) { this.isDefeated = defeated; }
+
+    public void setEnemyList(List<Enemy> list) { this.allEnemies = list; }
     public String getName() { return name; }
     public String getId() { return id; }
     public int getGoldReward() { return goldReward; }
@@ -181,7 +191,7 @@ public class Enemy extends Character implements Serializable {
     public boolean isDefeated() { return isDefeated || !isAlive(); }
     public boolean isDead() { return isDefeated || !isAlive(); }
     public boolean isBoss() { return isBoss; }
-    public String getEmoji() { return enemyType != null ? enemyType.getEmoji() : "👹"; }
+    public String getEmoji() { return enemyType != null ? enemyType.getEmoji() : "🐉"; }
     public EnemyType getType() { return enemyType; }
     public void setBoss(boolean boss) { this.isBoss = boss; }
     public void setDungeon(Dungeon dungeon) { this.dungeon = dungeon; }

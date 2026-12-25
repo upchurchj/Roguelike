@@ -1,3 +1,5 @@
+// KL-TITAN-FIX
+// KL-STAIRS-FIX
 package com.knightlight.game;
 
 import android.util.Log;
@@ -40,6 +42,31 @@ public class Game {
         }
     }
 
+    private boolean isEnemyAt(int x, int y) {
+        if (enemies == null) return false;
+        for (Enemy e : enemies) {
+            if (e != null && !e.isDead() && e.getX() == x && e.getY() == y) return true;
+        }
+        return false;
+    }
+
+    private int[] findFreeTileNear(int x, int y, int maxRadius) {
+        if (dungeon == null) return null;
+        for (int r = 0; r <= maxRadius; r++) {
+            for (int dy = -r; dy <= r; dy++) {
+                for (int dx = -r; dx <= r; dx++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dy)) != r) continue;
+                    int nx = x + dx, ny = y + dy;
+                    if (!dungeon.isWalkable(nx, ny)) continue;
+                    if (player != null && nx == player.getX() && ny == player.getY()) continue;
+                    if (isEnemyAt(nx, ny)) continue;
+                    return new int[]{nx, ny};
+                }
+            }
+        }
+        return null;
+    }
+
     private void generateInitialEnemies() {
         int enemiesSpawned = 0;
         int maxAttempts = 100;
@@ -52,7 +79,8 @@ public class Game {
             int x = SecureRandomUtil.nextInt(dungeon.getWidth());
             int y = SecureRandomUtil.nextInt(dungeon.getHeight());
 
-            if (dungeon.isWalkable(x, y) && !(x == player.getX() && y == player.getY())) {
+            if (dungeon.isWalkable(x, y) && dungeon.getTile(x, y) == Dungeon.TILE_FLOOR
+                    && !(x == player.getX() && y == player.getY()) && !isEnemyAt(x, y)) {
                 EnemyType type = EnemyType.getRandomRegularMonster();
                 Enemy enemy = new Enemy(x, y, dungeon, type, null);
 
@@ -61,6 +89,7 @@ public class Game {
                 enemy.setCurrentHealth(scaledInitHP);
                 enemy.setAttack((int)(type.getBaseAttack() * startingLevel.getEnemyDifficultyScaling()));
 
+                enemy.setEnemyList(enemies);
                 enemies.add(enemy);
                 enemiesSpawned++;
                 Log.d("Game", "Spawned " + type.getEmoji() + " " + type.name() + " at (" + x + "," + y + ")");
@@ -140,6 +169,9 @@ public class Game {
             for (int x = 0; x < dungeon.getWidth(); x++) {
                 if (!dungeon.isWalkable(x, y)) continue;
                 if (excludePlayerTile && x == player.getX() && y == player.getY()) continue;
+                // Stairs only on bare floor: never on a special tile, never under a mob.
+                if (dungeon.getTile(x, y) != Dungeon.TILE_FLOOR) continue;
+                if (isEnemyAt(x, y)) continue;
                 int dist = Math.abs(x - player.getX()) + Math.abs(y - player.getY());
                 if (dist >= minDistance) result.add(new int[]{x, y});
             }
@@ -161,7 +193,8 @@ public class Game {
             int x = SecureRandomUtil.nextInt(dungeon.getWidth());
             int y = SecureRandomUtil.nextInt(dungeon.getHeight());
 
-            if (dungeon.isWalkable(x, y) && !(x == player.getX() && y == player.getY())) {
+            if (dungeon.isWalkable(x, y) && dungeon.getTile(x, y) == Dungeon.TILE_FLOOR
+                    && !(x == player.getX() && y == player.getY()) && !isEnemyAt(x, y)) {
                 EnemyType type = EnemyType.getRandomRegularMonster(level.getFloorNumber());
                 Enemy enemy = new Enemy(x, y, dungeon, type, null);
 
@@ -170,14 +203,81 @@ public class Game {
                 enemy.setAttack(level.getScaledEnemyAttack());
                 enemy.setArmor(level.getScaledEnemyDefense());
 
+                enemy.setEnemyList(enemies);
                 enemies.add(enemy);
             }
             attempts++;
         }
 
+        int floorNo = level.getFloorNumber();
+        boolean milestone = isMilestoneFloor(floorNo);
+        boolean titanOk = player != null && EnemyType.titanEligible(floorNo, player.getLevel());
+
+        if (milestone && titanOk) {
+            float esc = titanEscalation();
+            EnemyType titanType = EnemyType.getRandomTitan();
+            Enemy gTitan = spawnScaledSpecial(level, titanType, esc, "MILESTONE TITAN");
+            if (gTitan != null) {
+                Log.d("Game", "MILESTONE TITAN " + titanType.name() + " x" + esc
+                        + " (defeats=" + titanDefeats + ")");
+            }
+        } else if (titanOk
+                && SecureRandomUtil.nextInt(100) < EnemyType.TITAN_SPAWN_CHANCE_PERCENT) {
+            spawnScaledSpecial(level, EnemyType.getRandomTitan(), 1f, "TITAN");
+        }
+
+        boolean unicornOk = player != null
+                && EnemyType.unicornEligible(floorNo, player.getLevel());
+        if (milestone && unicornOk) {
+            spawnScaledSpecial(level, EnemyType.UNICORN, 1f, "MILESTONE UNICORN");
+        } else if (unicornOk
+                && SecureRandomUtil.nextInt(100) < EnemyType.UNICORN_SPAWN_CHANCE_PERCENT) {
+            spawnScaledSpecial(level, EnemyType.UNICORN, 1f, "UNICORN");
+        }
         Log.d("Game", "Generated " + enemies.size() + " enemies for floor " + level.getFloorNumber());
 
         spawnChests();
+    }
+
+    /** Floor 40 and every tenth floor after it: guaranteed titan + unicorn. */
+    static boolean isMilestoneFloor(int floor) {
+        return floor >= 40 && floor % 10 == 0;
+    }
+
+    /** +15% per titan defeated this run, capped at 2.0x. */
+    private float titanEscalation() {
+        return Math.min(2.0f, 1f + 0.15f * Math.min(7, Math.max(0, titanDefeats)));
+    }
+
+    /**
+     * Places a special enemy on a bare floor tile (never stairs/special tiles, never the
+     * player), scaled from its own base stats x floor scaling x powerMult.
+     */
+    private Enemy spawnScaledSpecial(DungeonLevel level, EnemyType type, float powerMult, String label) {
+        if (dungeon == null || level == null || type == null) return null;
+        int fx = -1, fy = -1;
+        for (int a = 0; a < 400 && fx < 0; a++) {
+            int cx = SecureRandomUtil.nextInt(dungeon.getWidth());
+            int cy = SecureRandomUtil.nextInt(dungeon.getHeight());
+            if (dungeon.getTile(cx, cy) != Dungeon.TILE_FLOOR) continue;
+            if (player != null && cx == player.getX() && cy == player.getY()) continue;
+            if (isEnemyAt(cx, cy)) continue;
+            fx = cx; fy = cy;
+        }
+        if (fx < 0) {
+            Log.w("Game", label + " NOT PLACED: no free floor tile");
+            return null;
+        }
+        float scale = Math.max(0.1f, level.getEnemyDifficultyScaling()) * powerMult;
+        Enemy e = new Enemy(fx, fy, dungeon, type, null);
+        e.maxHealth = Math.max(1, Math.round(type.getBaseHealth() * scale));
+        e.setCurrentHealth(e.maxHealth);
+        e.setAttack(Math.max(1, Math.round(type.getBaseAttack() * scale)));
+        e.setArmor(Math.max(0, Math.round(type.getBaseArmor() * scale)));
+        e.setEnemyList(enemies);
+        enemies.add(e);
+        Log.d("Game", label + " " + type.name() + " spawned at (" + fx + "," + fy + ") HP " + e.maxHealth);
+        return e;
     }
 
     public String consumePickupMessage() {
@@ -227,6 +327,7 @@ public class Game {
 
     public void addEnemy(Enemy enemy) {
         if (enemy != null && enemies != null) {
+            enemy.setEnemyList(enemies);
             enemies.add(enemy);
             Log.d("Game", "Added enemy: " + enemy.getName());
         }
@@ -304,25 +405,25 @@ public class Game {
         enemies.clear();
         if (savedEnemies == null) return;
         for (Enemy e : savedEnemies) {
-            if (e != null && !e.isDead()) {
-                e.setDungeon(this.dungeon);
-                if (dungeon != null && !dungeon.isWalkable(e.getX(), e.getY())) {
-                    int badX = e.getX();
-                    int badY = e.getY();
-                    int[] safe = dungeon.findNearestWalkable(badX, badY, 10);
-                    if (safe[0] >= 0) {
-                        e.setX(safe[0]);
-                        e.setY(safe[1]);
-                        Log.w("Game", "Restored enemy " + e.getName() + " was at unwalkable ("
-                                + badX + "," + badY + ") - relocated to ("
-                                + safe[0] + "," + safe[1] + ")");
-                    } else {
-                        Log.w("Game", "Restored enemy " + e.getName() + " at unwalkable ("
-                                + badX + "," + badY + ") - no walkable tile available");
-                    }
+            if (e == null || e.isDead()) continue;
+            e.setDungeon(this.dungeon);
+            if (dungeon != null && (!dungeon.isWalkable(e.getX(), e.getY())
+                    || isEnemyAt(e.getX(), e.getY()))) {
+                int badX = e.getX();
+                int badY = e.getY();
+                int[] safe = findFreeTileNear(badX, badY, 10);
+                if (safe != null) {
+                    e.setX(safe[0]);
+                    e.setY(safe[1]);
+                    Log.w("Game", "Restored enemy " + e.getName() + " relocated from ("
+                            + badX + "," + badY + ") to (" + safe[0] + "," + safe[1] + ")");
+                } else {
+                    Log.w("Game", "Restored enemy " + e.getName() + " at ("
+                            + badX + "," + badY + ") - no free tile available");
                 }
-                enemies.add(e);
             }
+            e.setEnemyList(enemies);
+            enemies.add(e);
         }
         Log.d("Game", "Restored " + enemies.size() + " living enemies from save");
     }
@@ -338,6 +439,254 @@ public class Game {
             }
         }
         return false;
+    }
+
+    /** Per-run count of titans killed; drives escalation of the milestone titan. */
+    private int titanDefeats = 0;
+
+    public int getTitanDefeats() { return titanDefeats; }
+    public void setTitanDefeats(int n) { titanDefeats = Math.max(0, n); }
+    public void incrementTitanDefeats() { titanDefeats++; }
+
+    public Enemy findEnemyById(String enemyId) {
+        if (enemyId == null || enemies == null) return null;
+        for (Enemy e : enemies) {
+            if (e != null && enemyId.equals(e.getId())) return e;
+        }
+        return null;
+    }
+
+    // ===== NPC INTERACTION: FORGE / MERCHANT =====
+
+    /** Forge: cost of the next upgrade for an item (scales with its current level). */
+    public int forgeCost(Equipment item) {
+        if (item == null) return 0;
+        return GameBalance.FORGE_BASE_COST
+                + item.getUpgradeCount() * GameBalance.FORGE_COST_STEP;
+    }
+
+    /** Forge: upgrade one chosen equipped item, capped at FORGE_MAX_UPGRADES. */
+    public String upgradeEquipment(Equipment item) {
+        if (player == null) return "\u2692 Forge unavailable";
+        if (item == null) return "\u2692 Forge: nothing selected";
+        int ups = item.getUpgradeCount();
+        if (ups >= GameBalance.FORGE_MAX_UPGRADES) {
+            return "\u2692 " + item.getName() + " is already at max forge level (+"
+                    + ups + "/" + GameBalance.FORGE_MAX_UPGRADES + ")";
+        }
+        int cost = forgeCost(item);
+        if (player.getGoldCollected() < cost) {
+            return "\u2692 Forge: " + item.getName() + " to forge +" + (ups + 1)
+                    + " costs " + cost + "g (you have " + player.getGoldCollected() + ")";
+        }
+        player.setGoldCollected(player.getGoldCollected() - cost);
+        item.setUpgradeCount(ups + 1);
+        player.recalculateStatsFromEquipment();
+        return "\u2692 " + item.getName() + " upgraded - forge level "
+                + (ups + 1) + "/" + GameBalance.FORGE_MAX_UPGRADES + " (-" + cost + "g)";
+    }
+
+    /** Effective stats with forge upgrades folded in (mirrors Player.recalculateStatsFromEquipment). */
+    private static int[] effectiveStats(Equipment item) {
+        if (item == null) return new int[]{0, 0, 0, 0, 0};
+        int ups = item.getUpgradeCount();
+        int atk = item.getAttackBonus()
+                + (item.getAttackBonus() > 0 ? ups * GameBalance.UPGRADE_ATTACK_PER_LEVEL : 0);
+        int def = item.getDefenseBonus()
+                + (item.getDefenseBonus() > 0 ? ups * GameBalance.UPGRADE_DEFENSE_PER_LEVEL : 0);
+        int hp = item.getHealthBonus()
+                + (item.getHealthBonus() > 0 ? ups * GameBalance.UPGRADE_HEALTH_PER_LEVEL : 0);
+        return new int[]{atk, def, hp, (int) item.getDodgeChance(), (int) item.getCritChance()};
+    }
+
+    private static double effectiveScore(int[] s) {
+        return s[0] * InventorySystem.W_ATTACK
+                + s[1] * InventorySystem.W_DEFENSE
+                + s[2] * InventorySystem.W_HP
+                + s[3] * InventorySystem.W_DODGE
+                + s[4] * InventorySystem.W_CRIT;
+    }
+
+    private static String statDeltaLine(String label, int now, int next, String unit) {
+        if (now == 0 && next == 0) return null;
+        int d = next - now;
+        if (d == 0) return "   " + label + ": " + now + unit + " (same)";
+        return "   " + label + ": " + now + unit + " -> " + next + unit
+                + " (" + (d > 0 ? "+" : "") + d + unit + ")";
+    }
+
+    /** One-word verdict for the merchant list marker. */
+    public String merchantVerdict(Equipment offer, Equipment equipped) {
+        if (offer == null) return "";
+        if (equipped == null) return "NEW";
+        double a = effectiveScore(effectiveStats(equipped));
+        double b = effectiveScore(effectiveStats(offer));
+        if (Math.abs(b - a) < 0.001) return "SAME";
+        return b > a ? "BETTER" : "WORSE";
+    }
+
+    /** Merchant pre-purchase comparison of an offer vs the item in that slot. */
+    public String compareWithEquipped(Equipment offer, Equipment equipped) {
+        if (offer == null) return "";
+        int[] a = effectiveStats(equipped);
+        int[] b = effectiveStats(offer);
+        StringBuilder sb = new StringBuilder();
+        sb.append(offer.getName());
+        if (offer.getRarity() != null) sb.append(" [").append(offer.getRarity().name()).append("]");
+        sb.append("\n\n");
+        if (equipped == null) {
+            sb.append("Slot empty - nothing equipped to compare against.\n");
+        } else {
+            sb.append("vs equipped: ").append(equipped.getName());
+            if (equipped.getRarity() != null) sb.append(" [").append(equipped.getRarity().name()).append("]");
+            if (equipped.getUpgradeCount() > 0) sb.append(" (forge ").append(equipped.getUpgradeCount()).append(")");
+            sb.append("\n");
+        }
+        String[] labels = {"ATK", "DEF", "HP", "Dodge", "Crit"};
+        String[] units = {"", "", "", "%", "%"};
+        for (int i = 0; i < labels.length; i++) {
+            String line = statDeltaLine(labels[i], a[i], b[i], units[i]);
+            if (line != null) sb.append(line).append("\n");
+        }
+        if (equipped != null) {
+            double sa = effectiveScore(a), sbv = effectiveScore(b);
+            sb.append("\nOverall score: ").append(String.format("%.0f", sa))
+                    .append(" -> ").append(String.format("%.0f", sbv))
+                    .append(" (").append(String.format("%+.0f", sbv - sa)).append(")  ")
+                    .append(sbv > sa + 0.001 ? "BETTER" : (sbv < sa - 0.001 ? "WORSE" : "SAME"));
+        }
+        return sb.toString();
+    }
+
+    /** Merchant: roll a fresh stock for this floor. */
+    /** True while this floor still has its merchant tile. */
+    public boolean hasMerchantOnFloor() {
+        if (dungeon == null) return false;
+        for (int y = 0; y < dungeon.getHeight(); y++) {
+            for (int x = 0; x < dungeon.getWidth(); x++) {
+                if (dungeon.getTile(x, y) == Dungeon.TILE_MERCHANT) return true;
+            }
+        }
+        return false;
+    }
+
+    /** The merchant packs up after one visit; the tile change rides along in the
+     *  saved dungeon map, so no save-format change is needed. */
+    public void consumeMerchant() {
+        if (dungeon == null || player == null) return;
+        int px = player.getX(), py = player.getY();
+        int[][] offsets = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
+        for (int[] o : offsets) {
+            int x = px + o[0], y = py + o[1];
+            if (x < 0 || y < 0 || x >= dungeon.getWidth() || y >= dungeon.getHeight()) continue;
+            if (dungeon.getTile(x, y) == Dungeon.TILE_MERCHANT) {
+                dungeon.setTile(x, y, Dungeon.TILE_FLOOR);
+                Log.d("Game", "Merchant left floor at (" + x + "," + y + ")");
+                return;
+            }
+        }
+    }
+
+    public Equipment[] rollMerchantOffers(int floor) {
+        int f = Math.max(1, Math.min(floor, GameBalance.MAX_DUNGEON_FLOOR));
+        Equipment[] offers = new Equipment[GameBalance.MERCHANT_OFFER_COUNT];
+        LootTable table = LootTable.getInstance();
+        for (int i = 0; i < offers.length; i++) {
+            offers[i] = table.generateLoot(f, 0.5);
+        }
+        return offers;
+    }
+
+    /** Offer price: base + per-floor + per rarity tier. */
+    public int merchantPrice(Equipment item, int floor) {
+        if (item == null) return 0;
+        int tier = (item.getRarity() != null) ? item.getRarity().getTier() : 0;
+        return GameBalance.MERCHANT_BASE_PRICE
+                + GameBalance.MERCHANT_PRICE_PER_FLOOR * Math.max(1, floor)
+                + GameBalance.MERCHANT_PRICE_PER_TIER * tier;
+    }
+
+    /** Merchant: buy an offer. Same routing as CombatSystem.awardRewards. */
+    public String buyMerchantOffer(Equipment item, int price) {
+        if (player == null) return "Merchant unavailable";
+        if (item == null || price <= 0) return "Nothing to buy";
+        if (player.getGoldCollected() < price) {
+            return "\uD83D\uDCB0 Need " + price + "g (you have " + player.getGoldCollected() + ")";
+        }
+        InventorySystem inv = player.getInventory();
+        if (inv == null) {
+            inv = new InventorySystem();
+            player.setInventory(inv);
+        }
+        player.setGoldCollected(player.getGoldCollected() - price);
+        if (inv.addEquipmentWithAutoEquip(item)) {
+            boolean equipped = inv.getEquipped(item.getType()) == item;
+            player.recalculateStatsFromEquipment();
+            return equipped
+                    ? "\u2728 Bought & auto-equipped " + item.getName() + " (-" + price + "g)"
+                    : "\uD83D\uDCE6 Bought " + item.getName() + " (-" + price + "g)";
+        }
+        player.addPendingLoot(item);
+        return "\uD83D\uDCE6 Bought " + item.getName() + " - queued (backpack full)";
+    }
+
+    /** Sealed prism door: spends a Prism Key, opens the seal, wakes a Titan guardian and drops chests. */
+    public String tryOpenTreasureDoor(int x, int y) {
+        DungeonLevel level = (dungeonManager != null) ? dungeonManager.getCurrentLevel() : null;
+        int scaledHP = (level != null) ? level.getScaledEnemyHP() : 50;
+        int scaledAtk = (level != null) ? level.getScaledEnemyAttack() : 10;
+        int scaledDef = (level != null) ? level.getScaledEnemyDefense() : 1;
+        if (dungeon == null || player == null) return "";
+        if (dungeon.getTile(x, y) != Dungeon.TILE_TREASURE_DOOR) return "";
+        if (!MetaProgression.consumePrismKey()) {
+            int shards = MetaProgression.getPrismShardCount();
+            if (shards >= 3) return "\uD83D\uDD12 Sealed. Prism Shards complete \u2014 the next unicorn drops a Prism Key.";
+            if (shards > 0) return "\uD83D\uDD12 Sealed by a Prism Key. Finish the Prism Shards first (" + shards + "/3).";
+            return "\uD83D\uDD12 Sealed by a Prism Key. Something about the unicorn's shards...";
+        }
+        dungeon.setTile(x, y, Dungeon.TILE_FLOOR);
+        if (enemies == null) enemies = new java.util.ArrayList<>();
+        int[][] offs = {{0,-1},{0,1},{-1,0},{1,0},{1,1},{-1,-1},{1,-1},{-1,1}};
+        EnemyType titanType = EnemyType.getRandomTitan();
+        int tx = -1, ty = -1;
+        for (int[] o : offs) {
+            int nx = x + o[0], ny = y + o[1];
+            if (dungeon.isWalkable(nx, ny) && !(nx == player.getX() && ny == player.getY()) && !isEnemyAt(nx, ny)) {
+                tx = nx; ty = ny; break;
+            }
+        }
+        if (tx < 0) {
+            for (int a = 0; a < 200; a++) {
+                int cx = SecureRandomUtil.nextInt(dungeon.getWidth());
+                int cy = SecureRandomUtil.nextInt(dungeon.getHeight());
+                if (dungeon.isWalkable(cx, cy) && !(cx == player.getX() && cy == player.getY()) && !isEnemyAt(cx, cy)) {
+                    tx = cx; ty = cy; break;
+                }
+            }
+        }
+        if (tx >= 0) {
+            Enemy titan = new Enemy(tx, ty, dungeon, titanType, null);
+            titan.maxHealth = scaledHP;
+            titan.setCurrentHealth(scaledHP);
+            titan.setAttack(scaledAtk);
+            titan.setArmor(scaledDef);
+            titan.setEnemyList(enemies);
+            enemies.add(titan);
+            Log.d("Game", "TREASURE TITAN " + titanType.name() + " spawned at (" + tx + "," + ty + ")");
+        }
+        int chests = 0;
+        for (int[] o : offs) {
+            if (chests >= 3) break;
+            int nx = x + o[0], ny = y + o[1];
+            if (dungeon.getTile(nx, ny) == Dungeon.TILE_FLOOR
+                    && !(nx == player.getX() && ny == player.getY()) && !isEnemyAt(nx, ny)) {
+                dungeon.setTile(nx, ny, Dungeon.TILE_CHEST);
+                chests++;
+            }
+        }
+        Log.d("Game", "Treasure door opened at (" + x + "," + y + "), chests=" + chests);
+        return "\uD83D\uDD13 The seal breaks \u2014 a " + titanType.name() + " wakes! ("
+                + chests + " chest" + (chests == 1 ? "" : "s") + ")";
     }
 
     public boolean playerMove(int dx, int dy) {
@@ -376,7 +725,7 @@ public class Game {
                 int chestFloor = (dungeonManager != null)
                         ? dungeonManager.getCurrentFloor()
                         : Math.max(1, dungeon.getCurrentFloor());
-                Equipment loot = LootTable.getInstance().generateLoot(chestFloor, 0.5);
+                Equipment loot = LootTable.getInstance().generateLoot(chestFloor, 0.5, player.getRarityDropBonus());
                 if (loot != null) {
                     InventorySystem inv = player.getInventory();
                     if (inv != null && inv.addEquipmentWithAutoEquip(loot)) {
@@ -396,9 +745,37 @@ public class Game {
 
         player.setX(newX);
         player.setY(newY);
+        collectMagnetGold(player, newX, newY);
         turnCount++;
 
         return true;
+    }
+
+    /** Gold Magnet meta upgrade: pulls gold tiles within Manhattan radius of the player. */
+    private void collectMagnetGold(Player player, int px, int py) {
+        if (dungeon == null || player == null) return;
+        int radius = MetaProgression.getLevel(MetaUpgrade.GOLD_MAGNET);
+        if (radius <= 0) return;
+        int collected = 0;
+        int w = dungeon.getWidth();
+        int h = dungeon.getHeight();
+        for (int dy = -radius; dy <= radius; dy++) {
+            for (int dx = -radius; dx <= radius; dx++) {
+                if (dx == 0 && dy == 0) continue;
+                if (Math.abs(dx) + Math.abs(dy) > radius) continue;
+                int gx = px + dx;
+                int gy = py + dy;
+                if (gx < 0 || gy < 0 || gx >= w || gy >= h) continue;
+                if (dungeon.getTile(gx, gy) != Dungeon.TILE_GOLD) continue;
+                int amount = 5 + SecureRandomUtil.nextInt(16);
+                player.addGold(amount);
+                collected += amount;
+                dungeon.setTile(gx, gy, Dungeon.TILE_FLOOR);
+            }
+        }
+        if (collected > 0) {
+            lastPickupMessage = "\uD83E\uDDF2 Magnet drew " + collected + " gold!";
+        }
     }
 
         public boolean descendStairs() {
@@ -422,8 +799,8 @@ public class Game {
             return false;
         }
 
+        dungeon.setCurrentFloor(mgr.getCurrentFloor()); // floor set before reset
         dungeon.resetForFloor();
-        dungeon.setCurrentFloor(mgr.getCurrentFloor());
 
         int[] newSpawn = dungeon.findSpawnPosition();
         player.setX(newSpawn[0]);

@@ -1,4 +1,8 @@
+// KL-TITAN-FIX
+// KL-STAIRS-FIX
 package com.knightlight.game;
+
+import android.text.SpannableStringBuilder;
 
 import android.content.Intent;
 import android.os.Bundle;
@@ -11,11 +15,21 @@ import androidx.appcompat.app.AppCompatActivity;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
+import androidx.core.content.IntentCompat;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 
 public class MainActivity extends AppCompatActivity implements GameView.GameListener {
     private static final String TAG = "MainActivity";
-    private static final int BATTLE_REQUEST_CODE = 1;
-    private static final int EQUIPMENT_REQUEST_CODE = 2;
+    private final ActivityResultLauncher<Intent> battleLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.StartActivityForResult(),
+                    result -> handleBattleResult(result.getResultCode(), result.getData()));
+
+    private final ActivityResultLauncher<Intent> equipmentLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.StartActivityForResult(),
+                    result -> handleEquipmentReturn());
 
     public static MainActivity instance;
 
@@ -31,12 +45,16 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
     private boolean debugModeActive = false;
     private boolean runFinished = false;
     private int preDebugCurrentHealth = -1;
+    private int runKills = 0;
+    private boolean runSparksAwarded = false;
+    private int lastSparksEarned = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
         instance = this;
+        MetaProgression.init(getApplicationContext());
 
         gameView = findViewById(R.id.game_view);
         if (gameView == null) {
@@ -80,10 +98,19 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
     public GameView getGameView() { return gameView; }
     public SaveGameManager getSaveGameManager() { return saveGameManager; }
 
+    /** Inline message in the gap above the DPAD; keeps every in-game notice in one place. */
+    private void say(CharSequence msg) {
+        if (gameView != null) gameView.showMessage(msg);
+    }
+
     private void restoreGameStateIfAvailable() {
         SaveGameManager.SaveGameData saveData = saveGameManager.loadLatestGame();
         if (saveData == null) {
             Log.d(TAG, "No autosave found, starting fresh");
+            runKills = 0;
+            runSparksAwarded = false;
+            lastSparksEarned = 0;
+            MetaProgression.applyToNewRun(this, game.getPlayer());
             return;
         }
 
@@ -107,6 +134,7 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
 
         totalEnemiesDefeated = saveData.totalEnemiesDefeated;
         bossSpawned = saveData.bossSpawned;
+        if (game != null) game.setTitanDefeats(saveData.titanDefeats);
 
         // Fix B: recover missing stairs, then restore fog of war
         game.ensureStairs();
@@ -119,17 +147,6 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
         if (!abandoningRun && !runFinished) performAutosave(false);
     }
 
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == BATTLE_REQUEST_CODE) {
-            handleBattleResult(resultCode, data);
-        } else if (requestCode == EQUIPMENT_REQUEST_CODE) {
-            reapplyDebugStatsIfActive();
-            gameView.invalidate();
-        }
-    }
-
     private void handleBattleResult(int resultCode, Intent data) {
         if (resultCode != RESULT_OK || data == null) {
             Log.w(TAG, "Battle returned non-OK: " + resultCode);
@@ -139,7 +156,7 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
 
         try {
             boolean battleWon = data.getBooleanExtra("battleWon", false);
-            Serializable playerExtra = data.getSerializableExtra("updatedPlayer");
+            Serializable playerExtra = IntentCompat.getSerializableExtra(data, "updatedPlayer", Serializable.class);
             String defeatedEnemyId = data.getStringExtra("enemyId");
 
             if (!(playerExtra instanceof Player)) {
@@ -167,13 +184,21 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
                 reapplyDebugStatsIfActive();
 
                 if (updatedPlayer.getLevel() > oldLevel) {
-                    Toast.makeText(this, "LEVEL UP! You are now level " +
-                            game.getPlayer().getLevel(), Toast.LENGTH_LONG).show();
+                    int levelsGained = updatedPlayer.getLevel() - oldLevel;
+                    Player lvlPlayer = (game != null && game.getPlayer() != null)
+                            ? game.getPlayer() : updatedPlayer;
+                    lvlPlayer.addLevelUpPoints(
+                            GameBalance.LEVEL_UP_POINTS_PER_LEVEL * levelsGained);
+                    LevelUpDialog.show(this, lvlPlayer, () -> {
+                        gameView.invalidate();
+                        performAutosave(false);
+                    });
                 }
             }
 
             if (battleWon) {
                 totalEnemiesDefeated++;
+                runKills++;
                 Log.d(TAG, "Victory! Total kills: " + totalEnemiesDefeated);
                 if (!bossSpawned) {
                     checkBossSpawn();
@@ -182,10 +207,17 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
                 runFinished = true;
                 game.markDefeated();
                 Log.d(TAG, "Player died - game state is now LOST");
+                onGameOver(Game.GameState.LOST);
             }
 
             if (battleWon && defeatedEnemyId != null && game != null) {
+                Enemy defeated = game.findEnemyById(defeatedEnemyId);
+                if (defeated != null && defeated.getType() != null && defeated.getType().isTitan()) {
+                    game.incrementTitanDefeats();
+                    Log.d(TAG, "Titan defeated - escalation count now " + game.getTitanDefeats());
+                }
                 game.removeEnemyById(defeatedEnemyId);
+                game.ensureStairs(); // no-op unless the stairs tile went missing
             }
 
             gameView.invalidate();
@@ -193,6 +225,11 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
             Log.e(TAG, "Error processing battle result", e);
             Toast.makeText(this, "Error processing battle result", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private void handleEquipmentReturn() {
+        reapplyDebugStatsIfActive();
+        gameView.invalidate();
     }
 
     private void checkBossSpawn() {
@@ -223,6 +260,19 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
         for (int y = 0; y < dungeon.getHeight(); y++) {
             for (int x = 0; x < dungeon.getWidth(); x++) {
                 if (dungeon.isWalkable(x, y)) {
+                    // Never overwrite stairs / special tiles with the boss.
+                    if (dungeon.getTile(x, y) != Dungeon.TILE_FLOOR) continue;
+                    boolean occupied = false;
+                    List<Enemy> living = game.getEnemies();
+                    if (living != null) {
+                        for (Enemy e : living) {
+                            if (e != null && e.getX() == x && e.getY() == y) {
+                                occupied = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (occupied) continue;
                     if (player != null) {
                         int dist = Math.abs(x - player.getX()) + Math.abs(y - player.getY());
                         if (dist > GameBalance.BOSS_MINIMUM_DISTANCE) {
@@ -267,7 +317,7 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
             int floorNum = game.getDungeonManager() != null
                     ? game.getDungeonManager().getCurrentFloor() : 1;
             battleIntent.putExtra("floor_number", floorNum);
-            startActivityForResult(battleIntent, BATTLE_REQUEST_CODE);
+            battleLauncher.launch(battleIntent);
         }
     }
 
@@ -299,6 +349,7 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
     public void onGameOver(Game.GameState state) {
         Log.d(TAG, "Game over: " + state);
         runFinished = true;
+        awardSparksOnce(state);
         if (state == Game.GameState.WON) {
             Toast.makeText(this, "YOU DEFEATED THE DRAGON!", Toast.LENGTH_LONG).show();
             saveGameManager.clearAutosave();
@@ -306,6 +357,20 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
             Toast.makeText(this, "You have been defeated...", Toast.LENGTH_SHORT).show();
             saveGameManager.clearAutosave();
         }
+        MetaShopDialog.show(this, lastSparksEarned, state);
+    }
+
+    /** Credits Ember Sparks exactly once per run. */
+    private void awardSparksOnce(Game.GameState state) {
+        if (runSparksAwarded) return;
+        runSparksAwarded = true;
+        int floor = (game != null && game.getDungeonManager() != null)
+                ? game.getDungeonManager().getCurrentFloor() : 1;
+        int base = Math.max(0, floor) * 2 + runKills / 5
+                + (state == Game.GameState.WON ? 50 : 0);
+        lastSparksEarned = MetaProgression.earnSparks(base);
+        MetaProgression.noteRunEnded(floor);
+        Log.d(TAG, "Ember Sparks: +" + lastSparksEarned + " (floor=" + floor + " kills=" + runKills + ")");
     }
 
     @Override
@@ -315,7 +380,7 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
             player.processPendingLoot();
             Intent equipIntent = new Intent(this, EquipmentActivity.class);
             equipIntent.putExtra("player", player);
-            startActivityForResult(equipIntent, EQUIPMENT_REQUEST_CODE);
+            equipmentLauncher.launch(equipIntent);
         }
     }
 
@@ -369,6 +434,11 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
         totalEnemiesDefeated = 0;
 
         if (game.descendStairs()) {
+            if (game.getState() != Game.GameState.PLAYING) {
+                onGameOver(game.getState());
+                gameView.invalidate();
+                return;
+            }
             int newFloor = game.getDungeonManager().getCurrentFloor();
             Toast.makeText(this, "Descending to Floor " + newFloor + "! Enemies respawning...", Toast.LENGTH_SHORT).show();
             performAutosave(false);
@@ -376,6 +446,137 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
         } else {
             Toast.makeText(this, "Already at deepest floor (99)! 🏆", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private Equipment[] merchantOffers = null;
+    private boolean[] merchantSold = null;
+    private int merchantOffersFloor = -1;
+
+    @Override
+    public void onForgeRequested() {
+        showForgeDialog();
+    }
+
+    private void showForgeDialog() {
+        Player player = (game != null) ? game.getPlayer() : null;
+        if (player == null) return;
+        InventorySystem inv = player.getInventory();
+        List<Equipment> equipped = (inv != null) ? inv.getEquippedItems() : null;
+        final List<Equipment> options = new ArrayList<>();
+        final List<CharSequence> labels = new ArrayList<>();
+        if (equipped != null) {
+            for (Equipment it : equipped) {
+                if (it == null) continue;
+                options.add(it);
+                int ups = it.getUpgradeCount();
+                SpannableStringBuilder row = new SpannableStringBuilder();
+                if (it.getType() != null) row.append(it.getType().getDisplayName()).append(": ");
+                row.append(ItemText.name(it, false));
+                if (ups >= GameBalance.FORGE_MAX_UPGRADES) {
+                    row.append("   MAX");
+                } else {
+                    row.append("   \u2192 +").append(String.valueOf(ups + 1))
+                       .append("  (").append(ItemText.nextForgeGainText(it)).append(")   ")
+                       .append(String.valueOf(game.forgeCost(it))).append("g");
+                }
+                labels.add(row);
+            }
+        }
+        if (options.isEmpty()) {
+            say("\u2692 Forge: nothing equipped to upgrade");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Forge - your gold: " + player.getGoldCollected())
+                .setItems(labels.toArray(new CharSequence[0]), (d, which) -> {
+                    String msg = game.upgradeEquipment(options.get(which));
+                    say(msg);
+                    gameView.invalidate();
+                    showForgeDialog();
+                })
+                .setNegativeButton("Leave", (d, w) -> d.dismiss())
+                .show();
+    }
+
+    @Override
+    public void onTreasureDoorRequested(int x, int y) {
+        if (game == null) return;
+        String msg = game.tryOpenTreasureDoor(x, y);
+        say(msg);
+        if (gameView != null) gameView.invalidate();
+    }
+
+    @Override
+    public void onMerchantRequested() {
+        Player player = (game != null) ? game.getPlayer() : null;
+        if (player == null) return;
+        if (game.getDungeon() != null && !game.hasMerchantOnFloor()) {
+            say("The merchant has already moved on from this floor");
+            return;
+        }
+        int floor = (game.getDungeonManager() != null)
+                ? game.getDungeonManager().getCurrentFloor() : 1;
+        if (merchantOffers == null || merchantOffersFloor != floor) {
+            merchantOffers = game.rollMerchantOffers(floor);
+            merchantSold = new boolean[merchantOffers.length];
+            merchantOffersFloor = floor;
+        }
+        showMerchantDialog(player, floor);
+    }
+
+    private void showMerchantDialog(final Player player, final int floor) {
+        CharSequence[] labels = new CharSequence[merchantOffers.length];
+        for (int i = 0; i < merchantOffers.length; i++) {
+            Equipment it = merchantOffers[i];
+            if (it == null) { labels[i] = ""; continue; }
+            if (merchantSold[i]) { labels[i] = "SOLD - " + it.getName(); continue; }
+            Equipment equipped = (player.getInventory() != null)
+                    ? player.getInventory().getEquipped(it.getType()) : null;
+            labels[i] = ItemText.merchantRow(it, equipped,
+                    game.merchantPrice(it, floor), ItemStats.score(it));
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Merchant - your gold: " + player.getGoldCollected())
+                .setItems(labels, (d, which) -> {
+                    if (merchantSold[which]) return;
+                    Equipment it = merchantOffers[which];
+                    if (it == null) return;
+                    Equipment equipped = (player.getInventory() != null)
+                            ? player.getInventory().getEquipped(it.getType()) : null;
+                    int price = game.merchantPrice(it, floor);
+                    SpannableStringBuilder title = new SpannableStringBuilder("Buy ");
+                    title.append(ItemText.name(it, false));
+                    title.append(" for ").append(String.valueOf(price)).append("g?");
+                    new AlertDialog.Builder(this)
+                            .setTitle(title)
+                            .setMessage(game.compareWithEquipped(it, equipped))
+                            .setPositiveButton("Buy", (d2, w2) -> {
+                                int before = player.getGoldCollected();
+                                String msg = game.buyMerchantOffer(it, price);
+                                say(msg);
+                                if (player.getGoldCollected() < before) {
+                                    merchantSold[which] = true;
+                                }
+                                gameView.invalidate();
+                                showMerchantDialog(player, floor);
+                            })
+                            .setNegativeButton("Cancel", null)
+                            .show();
+                })
+                .setNegativeButton("Leave", (d, w) -> {
+                    leaveMerchant();
+                    d.dismiss();
+                })
+                .setOnCancelListener(d -> leaveMerchant())
+                .show();
+    }
+
+    private void leaveMerchant() {
+        game.consumeMerchant();
+        merchantOffers = null;
+        merchantSold = null;
+        merchantOffersFloor = -1;
+        gameView.invalidate();
     }
 
     @Override
@@ -412,6 +613,7 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
         data.explored = gameView.getExplored();
         data.totalEnemiesDefeated = totalEnemiesDefeated;
         data.bossSpawned = bossSpawned;
+        data.titanDefeats = (game != null) ? game.getTitanDefeats() : 0;
 
         if (saveGameManager.saveGame(data)) {
             if (showToast) Toast.makeText(this, "Game saved successfully!", Toast.LENGTH_SHORT).show();
@@ -424,6 +626,7 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
 
     @Override
     public void onToggleDebugMode() {
+        if (!BuildConfig.DEBUG) return; // release: debug toggle unavailable
         debugModeActive = !debugModeActive;
         Player player = game.getPlayer();
         if (player != null) {
@@ -447,6 +650,7 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
 
     /** Applies the debug stat override to a player object. */
     private void applyDebugStats(Player player) {
+        if (!BuildConfig.DEBUG) return; // release: debug stats unavailable
         if (player == null) return;
         player.setAttack(10000);
         player.setMaxHealth(100000);

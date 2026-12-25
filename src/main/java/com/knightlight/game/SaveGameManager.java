@@ -1,3 +1,4 @@
+// KL-TITAN-FIX
 package com.knightlight.game;
 
 import android.security.keystore.KeyGenParameterSpec;
@@ -130,7 +131,14 @@ public class SaveGameManager {
         return generator.generateKey();
     }
 
-    private static byte[] computeMac(byte[] payload) throws IOException {
+    /** Signs payload bytes; production implementation uses AndroidKeyStore. */
+    interface MacSigner {
+        byte[] mac(byte[] payload) throws IOException;
+    }
+
+    private static volatile MacSigner signer = SaveGameManager::keystoreMac;
+
+    private static byte[] keystoreMac(byte[] payload) throws IOException {
         try {
             Mac mac = Mac.getInstance(MAC_ALGORITHM);
             mac.init(hmacKey());
@@ -138,6 +146,17 @@ public class SaveGameManager {
         } catch (GeneralSecurityException e) {
             throw new IOException("HMAC computation failed", e);
         }
+    }
+
+    private static byte[] computeMac(byte[] payload) throws IOException {
+        MacSigner s = signer;
+        if (s == null) throw new IOException("No MAC signer installed");
+        return s.mac(payload);
+    }
+
+    /** Test hook: install a fixed-key signer; pass null to restore the keystore one. */
+    static void setMacSignerForTests(MacSigner s) {
+        signer = (s != null) ? s : SaveGameManager::keystoreMac;
     }
 
     // ================================================================
@@ -462,6 +481,7 @@ public class SaveGameManager {
         public char[][] dungeonMap;             // full tile grid incl. 'S' stairs tile
         public int totalEnemiesDefeated = 0;
         public boolean bossSpawned = false;
+        public int titanDefeats = 0;
         public boolean[][] explored;   // fog of war (null in old saves)
 
         public SaveGameData() {}

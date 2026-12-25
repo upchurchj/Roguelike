@@ -49,3 +49,18 @@ src.bak-*/
 *.corrupt-*
 apply-fixes*.sh
 dump.sh
+
+# Local attic and numbered backups
+_attic/
+*.bak[0-9]*
+
+# More generated dumps
+*-dump.txt
+jdump.sh
+xdump.sh
+*.bak*
+
+# Patch backups and one-off fix scripts
+*.patchbak*
+fix_*.py
+fix-*.sh

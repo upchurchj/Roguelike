@@ -397,7 +397,9 @@ public class Pathfinder implements Serializable {
             return true;
         }
         char tile = dungeon.getTile(x, y);
-        return tile == Dungeon.TILE_WALL;
+        return tile == Dungeon.TILE_WALL
+                || tile == Dungeon.TILE_MERCHANT
+                || tile == Dungeon.TILE_FORGE;
     }
 
     /**
@@ -455,8 +457,9 @@ public class Pathfinder implements Serializable {
         int err = dx - dy;
 
         int x = x1, y = y1;
+        int guard = dx + dy + 2;   // hard bound: each iteration advances one tile
 
-        while (true) {
+        while (guard-- > 0) {
             if (x == x2 && y == y2) return true;
             if ((x != x1 || y != y1) && isBlocked(x, y)) return false;
 
@@ -464,6 +467,7 @@ public class Pathfinder implements Serializable {
             if (e2 > -dy) { err -= dy; x += sx; }
             if (e2 <  dx) { err += dx; y += sy; }
         }
+        return false;
     }
 
     /**

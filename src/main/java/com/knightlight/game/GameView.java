@@ -1,4 +1,6 @@
 package com.knightlight.game;
+
+import java.util.ArrayList;
 import java.util.List;
 
 import android.content.Context;
@@ -6,6 +8,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.RectF;
@@ -53,6 +56,8 @@ public class GameView extends View {
     private static final int SPR_CHEST = 4;
     private static final int SPR_BOSS = 5;
     private static final int SPR_FLOOR_B = 6;
+    private static final int SPR_MERCHANT = 7;
+    private static final int SPR_FORGE = 8;
 
     private static final int COL_BG = Color.parseColor("#0B0B12");
     private static final int COL_WALL = Color.parseColor("#242432");
@@ -68,6 +73,10 @@ public class GameView extends View {
     private static final int COL_CHEST = Color.parseColor("#FF8844");
     private static final int COL_CHEST_HI = Color.parseColor("#FFC08A");
     private static final int COL_BOSS = Color.parseColor("#E03A3A");
+    private static final int COL_MERCHANT = Color.parseColor("#FFC93C");
+    private static final int COL_MERCHANT_HI = Color.parseColor("#FFE9A0");
+    private static final int COL_FORGE = Color.parseColor("#FF7A45");
+    private static final int COL_FORGE_HI = Color.parseColor("#FFB07A");
     private static final int COL_DIM = 0x96000000;      // explored, not visible
     private static final int COL_PLAYER_GLOW = 0x553DDC84;
 
@@ -159,6 +168,29 @@ public class GameView extends View {
     private final Runnable[] moveRepeatables = new Runnable[9];
     private boolean showFullMap = false;
 
+    // ---- inline message line (replaces native Toasts inside the game view) ----
+    private static final long MESSAGE_DURATION_MS = 2500L;
+    private CharSequence messageText;
+    private long messageUntil;
+    private Paint msgPaint;
+    private Paint msgBgPaint;
+    private final Runnable messageClear = new Runnable() {
+        @Override public void run() {
+            if (messageText != null) { messageText = null; invalidate(); }
+        }
+    };
+
+    // ---- auto-explore (BFS, stops on events) ----
+    private static final long AUTO_EXPLORE_STEP_MS = 110;
+    private static final int AUTO_EXPLORE_MAX_STEPS = 4000;
+    private static final int[] AE_DX = {0, 1, 0, -1};
+    private static final int[] AE_DY = {-1, 0, 1, 0};
+    private boolean autoExploreOn = false;
+    private boolean autoExploreFresh = false;
+    private int autoExploreSteps = 0;
+    private Runnable autoExploreTick;
+
+
     // ---- HUD equipment slot -> inventory target ----
     private static final ItemType[] SLOT_TYPES = {
             ItemType.HELMET, ItemType.CHESTPLATE, ItemType.LEGGINGS, ItemType.BOOTS,
@@ -201,6 +233,9 @@ public class GameView extends View {
         void onNewGameRequested();
         void onToggleDebugMode();
         void onPlayerMoved();
+        void onMerchantRequested();
+        void onForgeRequested();
+        void onTreasureDoorRequested(int x, int y);
     }
 
     public GameView(Context context) {
@@ -524,7 +559,7 @@ public class GameView extends View {
         if (tileSprites != null && px == spritePx) return;
         spritePx = px;
 
-        tileSprites = new Bitmap[7];
+        tileSprites = new Bitmap[9];
         tileSprites[SPR_WALL] = buildWall(px, 0);
         tileSprites[SPR_FLOOR_A] = buildFloor(px, 0x10);
         tileSprites[SPR_FLOOR_B] = buildFloor(px, 0x06);
@@ -532,6 +567,8 @@ public class GameView extends View {
         tileSprites[SPR_STAIRS] = buildStairs(px);
         tileSprites[SPR_CHEST] = buildChest(px);
         tileSprites[SPR_BOSS] = buildBoss(px);
+        tileSprites[SPR_MERCHANT] = buildMerchant(px);
+        tileSprites[SPR_FORGE] = buildForge(px);
 
         wallVariants = new Bitmap[WALL_VARIANTS];
         for (int i = 0; i < WALL_VARIANTS; i++) wallVariants[i] = buildWall(px, i);
@@ -657,6 +694,32 @@ public class GameView extends View {
         return b;
     }
 
+    private Bitmap buildMerchant(int s) {
+        Bitmap b = buildFloor(s, 0x66);
+        Canvas c = new Canvas(b);
+        Paint p = fill(COL_MERCHANT);
+        float m = s * 0.20f;
+        c.drawRoundRect(m, s * 0.30f, s - m, s - m, s * 0.18f, s * 0.18f, p);
+        p.setColor(COL_MERCHANT_HI);
+        c.drawCircle(s / 2f, s * 0.28f, s * 0.13f, p);
+        p.setColor(Color.parseColor("#33100800"));
+        c.drawRect(s * 0.42f, s * 0.52f, s * 0.46f, s * 0.60f, p);
+        c.drawRect(s * 0.54f, s * 0.52f, s * 0.58f, s * 0.60f, p);
+        return b;
+    }
+
+    private Bitmap buildForge(int s) {
+        Bitmap b = buildFloor(s, 0x77);
+        Canvas c = new Canvas(b);
+        Paint p = fill(COL_FORGE);
+        c.drawRoundRect(s * 0.16f, s * 0.42f, s * 0.84f, s * 0.84f, s * 0.08f, s * 0.08f, p);
+        p.setColor(COL_FORGE_HI);
+        c.drawRect(s * 0.22f, s * 0.30f, s * 0.78f, s * 0.44f, p);
+        p.setColor(Color.parseColor("#FFFFD27A"));
+        c.drawCircle(s / 2f, s * 0.26f, s * 0.09f, p);
+        return b;
+    }
+
     /** Deterministic per-tile hash, so a tile always gets the same variant. */
     private static int variantIndex(int wx, int wy, int count) {
         int h = wx * 73856093 ^ wy * 19349663;
@@ -690,6 +753,9 @@ public class GameView extends View {
         if (tile == Dungeon.TILE_STAIRS) return SPR_STAIRS;
         if (tile == Dungeon.TILE_CHEST) return SPR_CHEST;
         if (tile == Dungeon.TILE_BOSS) return SPR_BOSS;
+        if (tile == Dungeon.TILE_MERCHANT) return SPR_MERCHANT;
+        if (tile == Dungeon.TILE_FORGE) return SPR_FORGE;
+        if (tile == Dungeon.TILE_TREASURE_DOOR) return SPR_FORGE; // TODO: dedicated door sprite
         return ((wx * 73856093 ^ wy * 19349663) & 1) == 0 ? SPR_FLOOR_A : SPR_FLOOR_B;
     }
 
@@ -702,6 +768,9 @@ public class GameView extends View {
             case Dungeon.TILE_CHEST:  return "📦";
             case Dungeon.TILE_BOSS:   return "👺";
             case Dungeon.TILE_TRAP:   return "⚠️";
+            case Dungeon.TILE_MERCHANT: return "\uD83E\uDDD9";
+            case Dungeon.TILE_FORGE:  return "\u2692\uFE0F";
+            case Dungeon.TILE_TREASURE_DOOR: return "\uD83D\uDD12"; // 🔒
             default:                  return "·";
         }
     }
@@ -845,12 +914,11 @@ public class GameView extends View {
         drawDPadButtons(canvas);
         drawActionButtons(canvas);
         drawEquipmentSlots(canvas);
-        drawDebugModeButton(canvas);
+        if (BuildConfig.DEBUG) drawDebugModeButton(canvas);
 
         String pickupMsg = game.consumePickupMessage();
-        if (pickupMsg != null && getContext() != null) {
-            Toast.makeText(getContext(), pickupMsg, Toast.LENGTH_LONG).show();
-        }
+        if (pickupMsg != null) showMessage(pickupMsg);
+        drawMessage(canvas, w);
 
         Game.GameState state = game.getState();
         if (state != Game.GameState.PLAYING) {
@@ -861,6 +929,42 @@ public class GameView extends View {
     }
 
     /** Static vignette over the map viewport; skipped on the full-map screen. */
+    /** Shows a transient message centred in the black gap just above the controls. */
+    public void showMessage(CharSequence text) {
+        if (text == null || text.length() == 0) return;
+        messageText = text;
+        messageUntil = android.os.SystemClock.uptimeMillis() + MESSAGE_DURATION_MS;
+        if (handler != null) {
+            handler.removeCallbacks(messageClear);
+            handler.postDelayed(messageClear, MESSAGE_DURATION_MS);
+        }
+        invalidate();
+    }
+
+    private void drawMessage(Canvas canvas, int w) {
+        if (messageText == null || w <= 0) return;
+        if (android.os.SystemClock.uptimeMillis() > messageUntil) {
+            messageText = null;
+            return;
+        }
+        if (gameAreaHeight <= statusHeight + Math.round(dp(56))) return;
+        if (msgPaint == null) {
+            msgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            msgPaint.setColor(Color.WHITE);
+            msgPaint.setTextSize(dp(15));
+            msgPaint.setTextAlign(Paint.Align.CENTER);
+            msgPaint.setFakeBoldText(true);
+            msgBgPaint = fill(0xCC000000);
+        }
+        String s = messageText.toString();
+        float cx = w / 2f;
+        float cy = gameAreaHeight - dp(28);
+        float tw = msgPaint.measureText(s);
+        rectF.set(cx - tw / 2f - dp(10), cy - dp(17), cx + tw / 2f + dp(10), cy + dp(6));
+        canvas.drawRoundRect(rectF, dp(10), dp(10), msgBgPaint);
+        canvas.drawText(s, cx, cy, msgPaint);
+    }
+
     private void drawVignette(Canvas canvas, int w) {
         if (showFullMap || w <= 0) return;
         int top = statusHeight;
@@ -1061,13 +1165,19 @@ public class GameView extends View {
             } else {
                 String emoji = e.getEmoji();
                 if (emoji != null && !emoji.isEmpty()) {
-                    Bitmap g = glyph(emoji, tile * 0.85f);
+                    Bitmap g = glyph(emoji, tile * 0.85f * enemyScale(e));
                     canvas.drawBitmap(g, cx - g.getWidth() / 2f, cy - g.getHeight() / 2f, null);
                 } else {
                     canvas.drawCircle(cx, cy, tile * ENEMY_RADIUS, enemyFallbackPaint);
                 }
             }
         }
+    }
+
+    private float enemyScale(Enemy e) {
+        if (e == null) return 1f;
+        if (e.isBoss()) return 3f;
+        return e.getType() != null ? e.getType().getRenderScale() : 1f;
     }
 
     private void drawStatusBar(Canvas canvas, int w, Player player) {
@@ -1111,10 +1221,14 @@ public class GameView extends View {
             for (int i = 0; i < 9; i++) {
                 Rect rc = dpadRects[i];
                 canvas.drawRoundRect(rc.left, rc.top, rc.right, rc.bottom, r, r,
-                        dpadPressed[i] ? dpadPressedPaint : dpadPaint);
+                        (dpadPressed[i] || (i == 4 && autoExploreOn))
+                                ? dpadPressedPaint : dpadPaint);
                 borderPaint.setColor(COL_BORDER_BLUE);
                 canvas.drawRoundRect(rc.left, rc.top, rc.right, rc.bottom, r, r, borderPaint);
-                drawBtnText(canvas, rc.centerX(), rc.centerY(), DPAD_LABELS[i],
+                String dpadLabel = (i == 4)
+                        ? (autoExploreOn ? "\u25A0" : "\u27F3")
+                        : DPAD_LABELS[i];
+                drawBtnText(canvas, rc.centerX(), rc.centerY(), dpadLabel,
                         rc.height() * 0.42f);
             }
         }
@@ -1321,7 +1435,7 @@ public class GameView extends View {
         }
 
         // Debug button
-        if (btnDebugMode.contains(xi, yi)) {
+        if (BuildConfig.DEBUG && btnDebugMode.contains(xi, yi)) {
             synchronized (buttonLock) { debugModeActive = !debugModeActive; }
             if (listener != null) listener.onToggleDebugMode();
             Toast.makeText(getContext(), debugModeActive ? "Debug Mode ON" : "Debug Mode OFF",
@@ -1332,9 +1446,10 @@ public class GameView extends View {
         // D-pad
         for (int i = 0; i < 9; i++) {
             if (dpadRects[i].contains(xi, yi)) {
-                if (i == 4) return; // centre pause button does nothing yet
+                if (i == 4) { toggleAutoExplore(); return; }
                 Direction dir = DPAD_DIRS[i];
                 if (dir == null) return;
+                stopAutoExplore(null, false);
                 synchronized (buttonLock) { dpadPressed[i] = true; }
                 handleSingleMove(dir);
                 startAutoMove(i, dir);
@@ -1378,6 +1493,235 @@ public class GameView extends View {
         }
     }
 
+
+    // =================================================================
+    //  Auto-explore: BFS toggle with event interrupts
+    // =================================================================
+
+    private void toggleAutoExplore() {
+        if (autoExploreOn) {
+            stopAutoExplore("Auto-explore OFF", true);
+            return;
+        }
+        if (game == null || game.getState() != Game.GameState.PLAYING) return;
+        autoExploreOn = true;
+        autoExploreSteps = 0;
+        autoExploreFresh = true;
+        Toast.makeText(getContext(), "Auto-explore ON",
+                Toast.LENGTH_SHORT).show();
+        scheduleAutoExploreTick();
+        invalidate();
+    }
+
+    private final java.util.Set<Long> npcHandled = new java.util.HashSet<>();
+    private int npcHandledFloor = -1;
+
+    private void syncNpcHandledFloor() {
+        int f = (game != null && game.getDungeonManager() != null)
+                ? game.getDungeonManager().getCurrentFloor() : 1;
+        if (f != npcHandledFloor) {
+            npcHandledFloor = f;
+            npcHandled.clear();
+        }
+    }
+
+    private static long npcKey(int x, int y) {
+        return ((long) x << 32) ^ (y & 0xffffffffL);
+    }
+
+    private void markNpcHandled(int x, int y) {
+        syncNpcHandledFloor();
+        npcHandled.add(npcKey(x, y));
+    }
+
+    private boolean isNpcHandled(int x, int y) {
+        syncNpcHandledFloor();
+        return npcHandled.contains(npcKey(x, y));
+    }
+
+    private void stopAutoExplore(String msg, boolean toast) {
+        autoExploreOn = false;
+        if (autoExploreTick != null) {
+            handler.removeCallbacks(autoExploreTick);
+            autoExploreTick = null;
+        }
+        if (toast && msg != null && getContext() != null) {
+            Toast.makeText(getContext(), msg, Toast.LENGTH_SHORT).show();
+        }
+        invalidate();
+    }
+
+    private void scheduleAutoExploreTick() {
+        final Runnable r = new Runnable() {
+            @Override
+            public void run() {
+                if (autoExploreTick != this) return;
+                autoExploreTick = null;
+                if (!autoExploreOn) return;
+                if (autoExploreOneStep()) scheduleAutoExploreTick();
+            }
+        };
+        autoExploreTick = r;
+        handler.postDelayed(r, AUTO_EXPLORE_STEP_MS);
+    }
+
+    /** @return true to keep exploring, false when the loop must stop. */
+    private boolean autoExploreOneStep() {
+        boolean fresh = autoExploreFresh;
+        autoExploreFresh = false;
+        if (game == null || game.getState() != Game.GameState.PLAYING) {
+            stopAutoExplore(null, false);
+            return false;
+        }
+        Player p = game.getPlayer();
+        Dungeon d = game.getDungeon();
+        if (p == null || d == null) {
+            stopAutoExplore(null, false);
+            return false;
+        }
+        if (++autoExploreSteps > AUTO_EXPLORE_MAX_STEPS) {
+            stopAutoExplore("Auto-explore: step limit reached", true);
+            return false;
+        }
+
+        // Make sure explored reflects the last move before planning.
+        updateFogIfNeeded(d, p);
+
+        // Boss in sight: stop before walking into it.
+        List<Enemy> enemies = game.getEnemies();
+        if (enemies != null) {
+            for (Enemy e : enemies) {
+                if (e != null && !e.isDead() && e.isBoss()
+                        && isVisible(e.getX(), e.getY())) {
+                    stopAutoExplore("Auto-explore stopped: boss in sight", true);
+                    return false;
+                }
+            }
+        }
+
+        // NPCs are bump-to-interact: stop when standing next to one.
+        int px = p.getX();
+        int py = p.getY();
+        if (!fresh) for (int k = 0; k < 4; k++) {
+            int nx = px + AE_DX[k], ny = py + AE_DY[k];
+            char t = d.getTile(nx, ny);
+            if (t == Dungeon.TILE_MERCHANT || t == Dungeon.TILE_FORGE
+                    || t == Dungeon.TILE_TREASURE_DOOR) {
+                if (isNpcHandled(nx, ny)) continue;
+                boolean merchant = (t == Dungeon.TILE_MERCHANT);
+                boolean door = (t == Dungeon.TILE_TREASURE_DOOR);
+                markNpcHandled(nx, ny);
+                stopAutoExplore("Auto-explore stopped: "
+                        + (door ? "sealed door" : (merchant ? "merchant" : "forge")), true);
+                if (listener != null) {
+                    if (door) listener.onTreasureDoorRequested(nx, ny);
+                    else if (merchant) listener.onMerchantRequested();
+                    else listener.onForgeRequested();
+                }
+                return false;
+            }
+        }
+
+        if (explored == null) {
+            stopAutoExplore("Auto-explore: map not ready", true);
+            return false;
+        }
+
+        // 1) Nearest known monster / event, in the fewest steps (BFS).
+        int[] step = AutoExplorer.nextStepToward(d, px, py,
+                buildExploreTargets(d, explored, px, py));
+        // 2) Nothing known yet: explore the frontier to discover one.
+        if (step == null) step = AutoExplorer.nextStep(d, explored, px, py);
+        if (step == null) {
+            stopAutoExplore("Auto-explore: nothing left to explore", true);
+            return false;
+        }
+
+        char nextTile = d.getTile(px + step[0], py + step[1]);
+        if (nextTile == Dungeon.TILE_TRAP) {
+            stopAutoExplore("Auto-explore stopped: trap ahead", true);
+            return false;
+        }
+
+        Direction dir = directionFor(step[0], step[1]);
+        if (dir == null) {
+            stopAutoExplore(null, false);
+            return false;
+        }
+
+        // normal move path: fog, pickups, encounters
+        handleSingleMove(dir);
+
+        // An encounter (checkEncounter) or death already cleared the flag.
+        if (!autoExploreOn) return false;
+        if (game.getState() != Game.GameState.PLAYING) {
+            stopAutoExplore(null, false);
+            return false;
+        }
+        if (nextTile == Dungeon.TILE_STAIRS) {
+            stopAutoExplore("Auto-explore: reached the stairs", true);
+            return false;
+        }
+        if (nextTile == Dungeon.TILE_CHEST) {
+            stopAutoExplore("Auto-explore: reached a chest", true);
+            return false;
+        }
+        invalidate();
+        return true;
+    }
+
+    private List<int[]> buildExploreTargets(Dungeon d, boolean[][] explored, int px, int py) {
+        List<int[]> targets = new ArrayList<>();
+        if (d == null || explored == null) return targets;
+        if (explored.length != d.getHeight() || explored[0] == null
+                || explored[0].length != d.getWidth()) return targets;
+
+        // Living monsters we know about: in sight, or on a remembered (explored) tile.
+        List<Enemy> enemies = game.getEnemies();
+        if (enemies != null) {
+            for (Enemy e : enemies) {
+                if (e == null || e.isDead()) continue;
+                int ex = e.getX(), ey = e.getY();
+                if (ex < 0 || ey < 0 || ex >= d.getWidth() || ey >= d.getHeight()) continue;
+                if (isVisible(ex, ey) || explored[ey][ex]) targets.add(new int[]{ex, ey});
+            }
+        }
+
+        // Discovered static events. NPCs are solid, so target the walkable tiles beside them.
+        for (int y = 0; y < d.getHeight(); y++) {
+            for (int x = 0; x < d.getWidth(); x++) {
+                if (!explored[y][x]) continue;
+                char t = d.getTile(x, y);
+                if (t == Dungeon.TILE_CHEST || t == Dungeon.TILE_STAIRS) {
+                    targets.add(new int[]{x, y});
+                } else if (t == Dungeon.TILE_MERCHANT || t == Dungeon.TILE_FORGE) {
+                    if (isNpcHandled(x, y)) continue;
+                    if (Math.abs(x - px) + Math.abs(y - py) == 1) continue;
+                    for (int k = 0; k < 4; k++) {
+                        int nx = x + AE_DX[k], ny = y + AE_DY[k];
+                        if (d.isWalkable(nx, ny)) targets.add(new int[]{nx, ny});
+                    }
+                }
+            }
+        }
+        return targets;
+    }
+
+    private static Direction directionFor(int dx, int dy) {
+        for (Direction d : Direction.values()) {
+            if (d.dx == dx && d.dy == dy) return d;
+        }
+        return null;
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (visibility != VISIBLE && autoExploreOn) {
+            stopAutoExplore(null, false);
+        }
+    }
+
     private void handleSingleMove(Direction dir) {
         if (game == null || game.getState() != Game.GameState.PLAYING) return;
         Dungeon d = game.getDungeon();
@@ -1396,6 +1740,19 @@ public class GameView extends View {
                 Toast.makeText(getContext(), "Standing on stairs — tap 🚪 to descend",
                         Toast.LENGTH_LONG).show();
             }
+        } else {
+            char bump = d.getTile(newX, newY);
+            if (bump == Dungeon.TILE_MERCHANT || bump == Dungeon.TILE_FORGE
+                    || bump == Dungeon.TILE_TREASURE_DOOR) {
+                markNpcHandled(newX, newY);
+                for (int i = 0; i < 9; i++) stopAutoMove(i);
+                if (listener != null) {
+                    if (bump == Dungeon.TILE_TREASURE_DOOR) listener.onTreasureDoorRequested(newX, newY);
+                    else if (bump == Dungeon.TILE_MERCHANT) listener.onMerchantRequested();
+                    else listener.onForgeRequested();
+                }
+                return;
+            }
         }
 
         checkEncounter();
@@ -1410,6 +1767,7 @@ public class GameView extends View {
         Enemy e = game.getAndClearEncounteredEnemy();
         if (e == null) return;
         for (int i = 0; i < 9; i++) stopAutoMove(i);
+        stopAutoExplore(null, false);
         if (listener != null) listener.onEncounter(e);
     }
 
@@ -1426,7 +1784,17 @@ public class GameView extends View {
 
         int targetX = geomCamX + tapTileX;
         int targetY = geomCamY + tapTileY;
-        if (!dungeon.isWalkable(targetX, targetY)) return;
+        if (!dungeon.isWalkable(targetX, targetY)) {
+            char bump = dungeon.getTile(targetX, targetY);
+            int adj = Math.abs(targetX - player.getX()) + Math.abs(targetY - player.getY());
+            if (adj == 1 && listener != null) {
+                markNpcHandled(targetX, targetY);
+                if (bump == Dungeon.TILE_MERCHANT) listener.onMerchantRequested();
+                else if (bump == Dungeon.TILE_FORGE) listener.onForgeRequested();
+                else if (bump == Dungeon.TILE_TREASURE_DOOR) listener.onTreasureDoorRequested(targetX, targetY);
+            }
+            return;
+        }
 
         int dx = Integer.compare(targetX, player.getX());
         int dy = Integer.compare(targetY, player.getY());

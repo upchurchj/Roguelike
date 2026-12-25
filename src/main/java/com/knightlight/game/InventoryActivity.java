@@ -18,6 +18,7 @@ import androidx.core.view.WindowInsetsCompat;
 
 import java.util.ArrayList;
 import java.util.List;
+import androidx.core.content.IntentCompat;
 
 public class InventoryActivity extends Activity {
     private static final String TAG = "InventoryActivity";
@@ -49,7 +50,7 @@ public class InventoryActivity extends Activity {
             player = MainActivity.getInstance().getGame().getPlayer();
         }
         if (player == null) {
-            player = (Player) getIntent().getSerializableExtra("player");
+            player = IntentCompat.getSerializableExtra(getIntent(), "player", Player.class);
         }
         if (player == null) {
             Log.e(TAG, "Player is null - cannot proceed");
@@ -259,8 +260,11 @@ public class InventoryActivity extends Activity {
         if (eq.getHpBonus() > 0) sb.append("\n❤️ Health: +").append(eq.getHpBonus());
         if (eq.getDodgeChance() > 0) sb.append("\n💨 Dodge: +").append((int) eq.getDodgeChance()).append("%");
         if (eq.getCritChance() > 0) sb.append("\n⭐ Crit: +").append((int) eq.getCritChance()).append("%");
+        if (eq.getLifeStealChance() > 0) sb.append("\n\uD83E\uDE78 Life Steal: +").append((int) eq.getLifeStealChance()).append("%");
+        if (eq.getRarityDropBonus() > 0) sb.append("\n\uD83C\uDF1F Rarity Drop: +").append((int) eq.getRarityDropBonus()).append("%");
         if (eq.getAttackBonus() <= 0 && eq.getDefenseBonus() <= 0 && eq.getHpBonus() <= 0
-                && eq.getDodgeChance() <= 0 && eq.getCritChance() <= 0) {
+                && eq.getDodgeChance() <= 0 && eq.getCritChance() <= 0
+                && eq.getLifeStealChance() <= 0 && eq.getRarityDropBonus() <= 0) {
             sb.append("\n(no stat bonuses)");
         }
         return sb.toString();

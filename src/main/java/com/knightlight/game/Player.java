@@ -37,6 +37,26 @@ public class Player extends Character implements Serializable {
     private int baseCritChance;
     private boolean hasBaseStatsStored = false;
 
+    // Level-up allocation state (defaults to 0 in saves made before it existed)
+    private int levelUpPoints = 0;
+    private int skillBerserker = 0;
+    private int skillAcrobat = 0;
+    private int skillDuelist = 0;
+
+    /** Prism shard meta bonuses (permanent across runs; stored in MetaProgression). */
+    public void addMetaShardBonuses(int atk, int armor, int hp, int crit, int dodge) {
+        if (!hasBaseStatsStored) {
+            android.util.Log.w("PLAYER", "addMetaShardBonuses skipped: base stats not stored yet");
+            return;
+        }
+        baseAttack += atk;
+        baseArmor += armor;
+        baseMaxHealth += hp;
+        baseCritChance += crit;
+        baseDodgeChance += dodge;
+        recalculateStatsFromEquipment();
+    }
+
     public Player(int x, int y) {
         super(x, y, GameBalance.PLAYER_MAX_HEALTH, GameBalance.PLAYER_BASE_ATTACK);
         this.name = "Hero";
@@ -137,10 +157,10 @@ public class Player extends Character implements Serializable {
         this.experience = (int) expSystem.getCurrentExperience();
 
         if (levelsGained > 0) {
-            applyLevelUpStats(levelsGained);
-            android.util.Log.d("PLAYER", String.format(
-                "⬆️ LEVEL UP! Gained %d level(s). HP → %d/%d (FULL RESTORE), ATK → %d",
-                levelsGained, this.currentHealth, this.maxHealth, this.attack));
+            this.currentHealth = this.maxHealth; // full heal on level up
+            this.levelUpPoints += GameBalance.LEVEL_UP_POINTS_PER_LEVEL * levelsGained;
+            android.util.Log.d("PLAYER", "LEVEL UP x" + levelsGained
+                + "; full heal; points to allocate: " + this.levelUpPoints);
         }
         return levelsGained;
     }
@@ -182,6 +202,74 @@ public class Player extends Character implements Serializable {
         }
     }
 
+    // ==================== LEVEL-UP ALLOCATION ====================
+    // Gains are no longer applied automatically: the level-up screen spends
+    // levelUpPoints on base stats, and recalculateStatsFromEquipment() folds
+    // them together with gear like any other base stat.
+
+    public static final int GAIN_HP = 5, GAIN_ATK = 1, GAIN_DEF = 1, GAIN_CRIT = 2, GAIN_DODGE = 2;
+    public static final int SKILL_COST = 2;
+
+    public int getLevelUpPoints() { return levelUpPoints; }
+
+    /** Called on level up; the level-up screen then spends these points. */
+    public void addLevelUpPoints(int points) {
+        if (points > 0) this.levelUpPoints += points;
+    }
+
+    private void ensureBaseStatsStored() {
+        if (!hasBaseStatsStored) {
+            baseAttack = this.attack;
+            baseArmor = this.armor;
+            baseMaxHealth = this.maxHealth;
+            baseDodgeChance = this.dodgeChance;
+            baseCritChance = this.criticalChance;
+            hasBaseStatsStored = true;
+        }
+    }
+
+    /** Spends stat points (1 each) on base stats. Returns false if unaffordable. */
+    public boolean spendLevelUpPoints(int hp, int atk, int def, int crit, int dodge) {
+        int cost = hp + atk + def + crit + dodge;
+        if (cost <= 0 || cost > levelUpPoints) return false;
+        ensureBaseStatsStored();
+        levelUpPoints -= cost;
+        baseMaxHealth += hp * GAIN_HP;
+        baseAttack += atk * GAIN_ATK;
+        baseArmor += def * GAIN_DEF;
+        baseCritChance += crit * GAIN_CRIT;
+        baseDodgeChance += dodge * GAIN_DODGE;
+        recalculateStatsFromEquipment();
+        this.currentHealth = this.maxHealth;
+        return true;
+    }
+
+    /** Skills are permanent base-stat passives: 0 Berserker (+ATK), 1 Acrobat (+Dodge), 2 Duelist (+Crit). */
+    public boolean spendSkillPoint(int id) {
+        if (levelUpPoints < SKILL_COST) return false;
+        ensureBaseStatsStored();
+        switch (id) {
+            case 0: skillBerserker++; baseAttack += GAIN_ATK; break;
+            case 1: skillAcrobat++; baseDodgeChance += 3; break;
+            case 2: skillDuelist++; baseCritChance += 3; break;
+            default: return false;
+        }
+        levelUpPoints -= SKILL_COST;
+        recalculateStatsFromEquipment();
+        this.currentHealth = this.maxHealth;
+        return true;
+    }
+
+    public int getSkillLevel(int id) {
+        switch (id) {
+            case 0: return skillBerserker;
+            case 1: return skillAcrobat;
+            case 2: return skillDuelist;
+            default: return 0;
+        }
+    }
+
+
     // ==================== EQUIPMENT STATS ====================
 
     /**
@@ -211,18 +299,28 @@ public class Player extends Character implements Serializable {
         this.armor = baseArmor;
         this.dodgeChance = baseDodgeChance;
         this.criticalChance = baseCritChance;
+        this.lifeStealChance = 0;
+        this.rarityDropBonus = 0;
 
         // Add equipped bonuses ONLY (NOT backpack items!)
         int prevMaxHealth = this.maxHealth;
         int newMaxHealth = baseMaxHealth;
         for (Equipment eq : inventory.getEquippedItems()) {
             if (eq == null) continue;
-            this.attack += eq.getAttackBonus();
-            this.armor += eq.getDefenseBonus();
-            newMaxHealth += eq.getHealthBonus();
+            int forge = eq.getUpgradeCount();
+            this.attack += eq.getAttackBonus()
+                    + (eq.getAttackBonus() > 0 ? forge * GameBalance.UPGRADE_ATTACK_PER_LEVEL : 0);
+            this.armor += eq.getDefenseBonus()
+                    + (eq.getDefenseBonus() > 0 ? forge * GameBalance.UPGRADE_DEFENSE_PER_LEVEL : 0);
+            newMaxHealth += eq.getHealthBonus()
+                    + (eq.getHealthBonus() > 0 ? forge * GameBalance.UPGRADE_HEALTH_PER_LEVEL : 0);
             this.dodgeChance += (int) eq.getDodgeChance();
             this.criticalChance += (int) eq.getCritChance();
+            this.lifeStealChance += (int) eq.getLifeStealChance();
+            this.rarityDropBonus += (int) eq.getRarityDropBonus();
         }
+        this.lifeStealChance = Math.min(25, this.lifeStealChance);
+        this.rarityDropBonus = Math.min(50, this.rarityDropBonus);
         this.maxHealth = newMaxHealth;
 
         // Clamp percentages to reasonable limits
@@ -253,6 +351,27 @@ public class Player extends Character implements Serializable {
             }
         }
         return false;
+    }
+
+    /**
+     * Meta-progression start bonuses. Folded into the stored base stats so
+     * recalculateStatsFromEquipment() keeps them across battles and saves.
+     */
+    public void applyStartBonuses(int bonusAttack, int bonusMaxHealth, int bonusArmor) {
+        if (bonusAttack <= 0 && bonusMaxHealth <= 0 && bonusArmor <= 0) return;
+        if (!hasBaseStatsStored) {
+            baseAttack = this.attack;
+            baseArmor = this.armor;
+            baseMaxHealth = this.maxHealth;
+            baseDodgeChance = this.dodgeChance;
+            baseCritChance = this.criticalChance;
+            hasBaseStatsStored = true;
+        }
+        baseAttack += Math.max(0, bonusAttack);
+        baseMaxHealth += Math.max(0, bonusMaxHealth);
+        baseArmor += Math.max(0, bonusArmor);
+        recalculateStatsFromEquipment();
+        this.currentHealth = this.maxHealth;
     }
 
     public String getName() { return name; }

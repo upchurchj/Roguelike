@@ -21,6 +21,11 @@ public class Dungeon {
     public static final char TILE_CHEST = 'C';
     public static final char TILE_BOSS = 'B';
     public static final char TILE_TRAP = 'T';
+    public static final char TILE_MERCHANT = 'M';
+    public static final char TILE_FORGE = 'F';
+    public static final char TILE_TREASURE_DOOR = 'D'; // solid; bumped to open
+    private static final int TREASURE_DOOR_MIN_FLOOR = 31;
+    private static final int TREASURE_DOOR_CHANCE_PERCENT = 25; // tunable
 
     private char[][] tiles;
     private int width;
@@ -81,6 +86,7 @@ public class Dungeon {
 
         connectRooms();
         placeGold();
+        placeNpcs();
     }
 
     private boolean canPlaceRoom(Room room) {
@@ -165,6 +171,113 @@ public class Dungeon {
         Log.d("Dungeon", "Placed " + placed + " gold piles on "
                 + floorTiles.size() + " floor tiles ("
                 + (placed * 100.0 / floorTiles.size()) + "%)");
+    }
+
+    /**
+     * One merchant and one forge per floor. Placed on plain floor only (gold is
+     * already laid down), outside the spawn room's centre and away from the map
+     * origin, so neither can land on the player's spawn tile. Tiles are solid:
+     * the player bumps them, so no other placement routine can overwrite them.
+     */
+    private void placeNpcs() {
+        Room spawnRoom = rooms.isEmpty() ? null : rooms.get(0);
+        int scx = spawnRoom != null ? spawnRoom.getCenterX() : width / 2;
+        int scy = spawnRoom != null ? spawnRoom.getCenterY() : height / 2;
+        if (!isWalkable(scx, scy)) {
+            int[] alt = findNearestWalkable(scx, scy, 5);
+            if (alt[0] >= 0) { scx = alt[0]; scy = alt[1]; }
+        }
+
+        List<int[]> candidates = new ArrayList<>();
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                if (tiles[y][x] != TILE_FLOOR) continue;
+                if (x + y < 6) continue;
+                if (Math.abs(x - scx) + Math.abs(y - scy) <= 4) continue;
+                if (!isOpenFloor(x, y)) continue;
+                candidates.add(new int[]{x, y});
+            }
+        }
+        Collections.shuffle(candidates, new java.security.SecureRandom());
+
+        char[] kinds = {TILE_MERCHANT, TILE_FORGE};
+        int placed = 0;
+        for (char kind : kinds) {
+            boolean done = false;
+            for (int[] pos : candidates) {
+                if (tiles[pos[1]][pos[0]] != TILE_FLOOR) continue;
+                tiles[pos[1]][pos[0]] = kind;
+                if (isMapStillConnected(scx, scy)) { placed++; done = true; break; }
+                tiles[pos[1]][pos[0]] = TILE_FLOOR;
+            }
+            if (!done) Log.w("Dungeon", "No safe tile for NPC " + kind);
+        }
+        Log.d("Dungeon", "Placed " + placed + " NPC tiles (M/F)");
+        placeTreasureDoor(scx, scy);
+    }
+
+    /** One sealed prism door on titan-eligible floors; solid so the player bumps it. */
+    private void placeTreasureDoor(int scx, int scy) {
+        if (currentFloor < TREASURE_DOOR_MIN_FLOOR) return;
+        if (SecureRandomUtil.nextInt(100) >= TREASURE_DOOR_CHANCE_PERCENT) return;
+        List<int[]> candidates = new ArrayList<>();
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                if (tiles[y][x] != TILE_FLOOR) continue;
+                if (x + y < 6) continue;
+                if (Math.abs(x - scx) + Math.abs(y - scy) <= 4) continue;
+                if (!isOpenFloor(x, y)) continue;
+                candidates.add(new int[]{x, y});
+            }
+        }
+        Collections.shuffle(candidates, new java.security.SecureRandom());
+        for (int[] pos : candidates) {
+            tiles[pos[1]][pos[0]] = TILE_TREASURE_DOOR;
+            if (isMapStillConnected(scx, scy)) {
+                Log.d("Dungeon", "Placed treasure door at " + pos[0] + "," + pos[1]
+                        + " on floor " + currentFloor);
+                return;
+            }
+            tiles[pos[1]][pos[0]] = TILE_FLOOR;
+        }
+        Log.w("Dungeon", "No safe tile for treasure door");
+    }
+
+    /** Plain floor with at least 3 walkable orthogonal neighbours (room, not corridor). */
+    private boolean isOpenFloor(int x, int y) {
+        if (tiles[y][x] != TILE_FLOOR) return false;
+        int open = 0;
+        if (y > 0 && isWalkable(x, y - 1)) open++;
+        if (y < height - 1 && isWalkable(x, y + 1)) open++;
+        if (x > 0 && isWalkable(x - 1, y)) open++;
+        if (x < width - 1 && isWalkable(x + 1, y)) open++;
+        return open >= 3;
+    }
+
+    /** True only if every walkable tile is still reachable from (startX, startY). */
+    private boolean isMapStillConnected(int startX, int startY) {
+        if (!isWalkable(startX, startY)) {
+            int[] alt = findNearestWalkable(startX, startY, 5);
+            if (alt[0] < 0) return false;
+            startX = alt[0]; startY = alt[1];
+        }
+        int total = 0;
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+                if (isWalkable(x, y)) total++;
+
+        boolean[][] seen = new boolean[height][width];
+        int[] qx = new int[width * height], qy = new int[width * height];
+        int head = 0, tail = 0, reached = 0;
+        qx[tail] = startX; qy[tail++] = startY; seen[startY][startX] = true;
+        while (head < tail) {
+            int cx = qx[head], cy = qy[head++]; reached++;
+            if (cy > 0 && !seen[cy - 1][cx] && isWalkable(cx, cy - 1)) { seen[cy - 1][cx] = true; qx[tail] = cx; qy[tail++] = cy - 1; }
+            if (cy < height - 1 && !seen[cy + 1][cx] && isWalkable(cx, cy + 1)) { seen[cy + 1][cx] = true; qx[tail] = cx; qy[tail++] = cy + 1; }
+            if (cx > 0 && !seen[cy][cx - 1] && isWalkable(cx - 1, cy)) { seen[cy][cx - 1] = true; qx[tail] = cx - 1; qy[tail++] = cy; }
+            if (cx < width - 1 && !seen[cy][cx + 1] && isWalkable(cx + 1, cy)) { seen[cy][cx + 1] = true; qx[tail] = cx + 1; qy[tail++] = cy; }
+        }
+        return reached == total;
     }
 
     /**

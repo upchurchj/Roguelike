@@ -14,6 +14,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.os.BundleCompat;
 
 public class BattleActivity extends AppCompatActivity {
     private static final String EXTRA_PLAYER = "player";
@@ -56,8 +57,8 @@ public class BattleActivity extends AppCompatActivity {
         Intent intent = getIntent();
         Bundle extras = intent.getExtras();
         if (extras != null) {
-            player = (Player) extras.getSerializable(EXTRA_PLAYER);
-            enemy = (Enemy) extras.getSerializable(EXTRA_ENEMY);
+            player = BundleCompat.getSerializable(extras, EXTRA_PLAYER, Player.class);
+            enemy = BundleCompat.getSerializable(extras, EXTRA_ENEMY, Enemy.class);
             floorNumber = extras.getInt("floor_number", 1);
         }
 
