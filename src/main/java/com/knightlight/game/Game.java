@@ -18,6 +18,7 @@ public class Game {
     private Enemy encounteredEnemy;
     private int stairsX = -1, stairsY = -1;
     private String lastPickupMessage = null;
+    private String pendingAnnouncement = null;
 
     public Game() {
         this.dungeon = new Dungeon(50, 50);
@@ -269,14 +270,21 @@ public class Game {
             return null;
         }
         float scale = Math.max(0.1f, level.getEnemyDifficultyScaling()) * powerMult;
+        float hpMult = type.isTitan() ? 1.5f : type.isTreasure() ? 2.0f : 1.0f;
+        float atkMult = type.isTreasure() ? 1.5f : 1.0f;
         Enemy e = new Enemy(fx, fy, dungeon, type, null);
-        e.maxHealth = Math.max(1, Math.round(type.getBaseHealth() * scale));
+        e.maxHealth = Math.max(1, Math.max(Math.round(type.getBaseHealth() * scale),
+                Math.round(level.getScaledEnemyHP() * hpMult)));
         e.setCurrentHealth(e.maxHealth);
-        e.setAttack(Math.max(1, Math.round(type.getBaseAttack() * scale)));
+        e.setAttack(Math.max(1, Math.max(Math.round(type.getBaseAttack() * scale),
+                Math.round(level.getScaledEnemyAttack() * atkMult))));
         e.setArmor(Math.max(0, Math.round(type.getBaseArmor() * scale)));
         e.setEnemyList(enemies);
         enemies.add(e);
         Log.d("Game", label + " " + type.name() + " spawned at (" + fx + "," + fy + ") HP " + e.maxHealth);
+        if (type.isTitan() || type == EnemyType.UNICORN) {
+            pendingAnnouncement = "⚠️ " + label + " on this floor!";
+        }
         return e;
     }
 
@@ -340,6 +348,13 @@ public class Game {
         Enemy temp = encounteredEnemy;
         encounteredEnemy = null;
         return temp;
+    }
+
+    /** One-shot floor announcement set when a titan/unicorn spawns; null when none. */
+    public String consumeFloorAnnouncement() {
+        String m = pendingAnnouncement;
+        pendingAnnouncement = null;
+        return m;
     }
 
     public boolean isPlaying() { return state == GameState.PLAYING; }
@@ -704,7 +719,7 @@ public class Game {
         }
 
         for (Enemy e : enemies) {
-            if (e != null && !e.isDead() && e.getX() == newX && e.getY() == newY) {
+            if (e != null && !e.isDead() && e.occupiesTile(newX, newY)) {
                 encounteredEnemy = e;
                 return true;  // signal encounter so GameView fires battle
             }

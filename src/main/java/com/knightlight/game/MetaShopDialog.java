@@ -37,7 +37,9 @@ public final class MetaShopDialog {
             labels[i] = sb.toString();
         }
         String title = "Ember Sparks: " + MetaProgression.getSparks()
-                + (earned > 0 ? "  (+" + earned + " this run)" : "");
+                + (earned > 0 ? "  (+" + earned + " this run)" : "")
+                + "\nPrism Shards: " + MetaProgression.getPrismShardCount() + "/3"
+                + "  Keys: " + MetaProgression.getPrismKeyCount();
         new AlertDialog.Builder(activity)
                 .setTitle(title)
                 .setItems(labels, (d, which) -> {

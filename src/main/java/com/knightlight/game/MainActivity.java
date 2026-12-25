@@ -293,8 +293,16 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
         int[] bossPos = floorTiles.get(SecureRandomUtil.nextInt(floorTiles.size()));
         int bossX = bossPos[0], bossY = bossPos[1];
         int playerLevel = (player != null) ? player.getLevel() : 1;
-        int bossMaxHealth = GameBalance.BOSS_BASE_HEALTH + (playerLevel * GameBalance.BOSS_HEALTH_PER_LEVEL);
-        int bossAttack = GameBalance.BOSS_BASE_ATTACK + (playerLevel * GameBalance.BOSS_ATTACK_PER_LEVEL);
+        int bossFloor = Math.max(1, dungeon != null ? dungeon.getCurrentFloor() : 1);
+        int floorHp = (int) Math.round(GameBalance.ENEMY_HP_BASE
+                + GameBalance.ENEMY_HP_COEFF * Math.pow(bossFloor, GameBalance.ENEMY_HP_EXPONENT));
+        double bf = bossFloor - 1;
+        int floorAtk = (int) Math.round(GameBalance.ENEMY_ATTACK_BASE
+                + GameBalance.ENEMY_ATTACK_PER_FLOOR * bf + GameBalance.ENEMY_ATTACK_QUAD * bf * bf);
+        int bossMaxHealth = Math.max(GameBalance.BOSS_BASE_HEALTH + (playerLevel * GameBalance.BOSS_HEALTH_PER_LEVEL),
+                Math.round(floorHp * 2.0f));
+        int bossAttack = Math.max(GameBalance.BOSS_BASE_ATTACK + (playerLevel * GameBalance.BOSS_ATTACK_PER_LEVEL),
+                floorAtk);
         int bossArmor = GameBalance.BOSS_BASE_ARMOR + (playerLevel * GameBalance.BOSS_ARMOR_PER_LEVEL);
 
         Enemy boss = new Enemy(bossX, bossY, bossMaxHealth, bossAttack, dungeon,
@@ -441,6 +449,10 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
             }
             int newFloor = game.getDungeonManager().getCurrentFloor();
             Toast.makeText(this, "Descending to Floor " + newFloor + "! Enemies respawning...", Toast.LENGTH_SHORT).show();
+            String announce = game.consumeFloorAnnouncement();
+            if (announce != null) {
+                Toast.makeText(this, announce, Toast.LENGTH_LONG).show();
+            }
             performAutosave(false);
             gameView.invalidate();
         } else {

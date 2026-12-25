@@ -188,7 +188,7 @@ public class BattleActivity extends AppCompatActivity {
             // FIXED: single loot-toast pass — each "Found" line shown once.
             List<String> log = combatSystem.getCombatLog();
             for (String entry : log) {
-                if (entry.contains("Found")) {
+                if (entry.contains("Found") || entry.contains("Prism")) {
                     Toast.makeText(this, "💎 " + entry, Toast.LENGTH_LONG).show();
                 }
             }

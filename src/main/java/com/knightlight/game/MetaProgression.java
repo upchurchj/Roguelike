@@ -94,6 +94,13 @@ public final class MetaProgression {
             int mult = (shards >= 3) ? 2 : 1; // all three -> doubled (exponential)
             p.addMetaShardBonuses(40 * shards * mult, 40 * shards * mult,
                     200 * shards * mult, 10 * shards * mult, 5 * shards * mult);
+            if (p.getInventory() != null) {
+                for (int i = 1; i <= shards; i++) {
+                    Equipment piece = Equipment.generateArtifact(i);
+                    if (!p.getInventory().addEquipmentWithAutoEquip(piece)) p.addPendingLoot(piece);
+                }
+                p.recalculateStatsFromEquipment();
+            }
         }
         int gold = 10 * getLevel(MetaUpgrade.DEEP_POCKETS);
         if (gold > 0) p.addGold(gold);

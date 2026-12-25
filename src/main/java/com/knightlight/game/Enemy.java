@@ -193,6 +193,19 @@ public class Enemy extends Character implements Serializable {
     public boolean isBoss() { return isBoss; }
     public String getEmoji() { return enemyType != null ? enemyType.getEmoji() : "🐉"; }
     public EnemyType getType() { return enemyType; }
+
+    /**
+     * True when (tx,ty) lies under this enemy's drawn sprite. Scaled enemies
+     * (unicorn 5x, titan 3x, epic 2x, boss 3x) cover a wider footprint, so the
+     * whole sprite triggers an encounter, not only its centre tile.
+     */
+    public boolean occupiesTile(int tx, int ty) {
+        if (tx == getX() && ty == getY()) return true;
+        float scale = this.isBoss ? 3f : (enemyType != null ? enemyType.getRenderScale() : 1f);
+        int half = Math.round(scale * 0.425f);
+        if (half <= 0) return false;
+        return Math.abs(tx - getX()) <= half && Math.abs(ty - getY()) <= half;
+    }
     public void setBoss(boolean boss) { this.isBoss = boss; }
     public void setDungeon(Dungeon dungeon) { this.dungeon = dungeon; }
     

@@ -1356,7 +1356,7 @@ public class GameView extends View {
                 float ex = offsetX + (e.getX() + 0.5f) * tile;
                 float ey = offsetY + (e.getY() + 0.5f) * tile;
                 String emoji = e.getEmoji();
-                Bitmap g = glyph(emoji != null ? emoji : "👹", tile * 0.9f);
+                Bitmap g = glyph(emoji != null ? emoji : "👹", tile * 0.9f * enemyScale(e));
                 canvas.drawBitmap(g, ex - g.getWidth() / 2f, ey - g.getHeight() / 2f, null);
             }
         }

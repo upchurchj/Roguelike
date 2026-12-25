@@ -168,8 +168,16 @@ public class CombatSystem {
         // Prism shard from unicorn (special drop)
         if (enemy.getType() != null && enemy.getType().isSpecialDrop()) {
             int piece = MetaProgression.grantPrismShard();
-            if (piece > 0) appendLog("🌟 Prism Shard " + piece + "/3 obtained!");
-            else {
+            if (piece > 0) {
+                Equipment shardItem = Equipment.generateArtifact(piece);
+                InventorySystem invForShard = player.getInventory();
+                boolean shardAdded = invForShard != null
+                        && invForShard.addEquipmentWithAutoEquip(shardItem);
+                if (!shardAdded) player.addPendingLoot(shardItem);
+                player.recalculateStatsFromEquipment();
+                appendLog("🌟 Prism Shard " + piece + "/3 obtained!"
+                        + (shardAdded ? "" : " (bag full - queued)"));
+            } else {
                 MetaProgression.grantPrismKey();
                 appendLog("🔑 Prism Shards complete — Prism Key obtained (keys: "
                         + MetaProgression.getPrismKeyCount() + ")");
