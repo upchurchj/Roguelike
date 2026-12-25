@@ -10,6 +10,9 @@ import java.lang.reflect.Method;
  */
 public class DifficultyProbeTest {
 
+    /** Drops rolled per floor to build the geared probe player. */
+    private static final int PROBE_DROPS = 120;
+
     private static Object invokeDeclared(Object target, String name, Object... args) throws Exception {
         Class<?> c = target.getClass();
         while (c != null) {
@@ -34,11 +37,46 @@ public class DifficultyProbeTest {
         throw new NoSuchMethodException(name);
     }
 
-    private static Player realisticPlayer(int level) throws Exception {
+    private static Object getField(Object target, String name) throws Exception {
+        Class<?> c = target.getClass();
+        while (c != null) {
+            try {
+                java.lang.reflect.Field f = c.getDeclaredField(name);
+                f.setAccessible(true);
+                return f.get(target);
+            } catch (NoSuchFieldException e) { c = c.getSuperclass(); }
+        }
+        throw new NoSuchFieldException(name);
+    }
+
+    /** Rolls PROBE_DROPS real LootTable drops spread over the 15 floors below `floor`
+     *  and keeps the best-scoring item per slot (score = InventorySystem.itemScore). */
+    private static Equipment[] probeGear(int floor) throws Exception {
+        InventorySystem scorer = new InventorySystem();
+        java.util.Map<ItemType, Equipment> best = new java.util.LinkedHashMap<>();
+        LootTable lt = LootTable.getInstance();
+        java.util.Random rnd = new java.util.Random(floor * 7919L);
+        for (int i = 0; i < PROBE_DROPS; i++) {
+            int dropFloor = Math.max(1, floor - rnd.nextInt(16));
+            Equipment item = lt.generateLoot(dropFloor, 0);
+            if (item == null || item.getType() == null || item.getType() == ItemType.ARTIFACT) continue;
+            Equipment cur = best.get(item.getType());
+            if (cur == null) { best.put(item.getType(), item); continue; }
+            double a = (Double) invokeDeclared(scorer, "itemScore", item);
+            double b = (Double) invokeDeclared(scorer, "itemScore", cur);
+            if (a > b) best.put(item.getType(), item);
+        }
+        return best.values().toArray(new Equipment[0]);
+    }
+
+    private static Player realisticPlayer(int level, Equipment[] gear) throws Exception {
         Player p = new Player(0, 0);
         p.setLevel(level);
         p.recalculateStatsFromEquipment();
         if (level > 1) invokeDeclared(p, "applyLevelUpStats", level - 1);
+        InventorySystem inv = (InventorySystem) getField(p, "inventory");
+        for (Equipment item : gear) inv.addEquipmentWithAutoEquip(item, true);
+        p.recalculateStatsFromEquipment();
         p.setCurrentHealth(p.getMaxHealth());
         return p;
     }
@@ -63,13 +101,16 @@ public class DifficultyProbeTest {
     @Test
     public void difficultyBands() throws Exception {
         int[] floors = {5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 99};
+        java.util.Map<Integer, Equipment[]> gearCache = new java.util.HashMap<>();
         System.out.println("PROBE floor lvl pHP pATK | kind enemy eHP eATK | rounds result hpLost");
         for (int floor : floors) {
             DungeonManager dm = DungeonManager.builder().maxFloor(99).build();
             DungeonLevel level = dm.getOrCreateLevel(floor);
+            Equipment[] gear = gearCache.get(floor);
+            if (gear == null) { gear = probeGear(floor); gearCache.put(floor, gear); }
             for (int kind = 0; kind < 3; kind++) {
                 for (int sample = 0; sample < 2; sample++) {
-                    Player p = realisticPlayer(Math.min(100, floor));
+                    Player p = realisticPlayer(Math.min(100, floor), gear);
                     Game g = new Game();
                     Enemy e;
                     if (kind == 0) {
@@ -94,6 +135,10 @@ public class DifficultyProbeTest {
                     int[] r = fightNoBonus(p, e, g.getDungeon());
                     System.out.println("PROBE " + floor + " lvl" + p.getLevel()
                             + " pHP" + p.getMaxHealth() + " pATK" + p.getAttack()
+                            + " pDEF" + getField(p, "armor") + " gear" + gear.length
+                            + " pDODGE" + getField(p, "dodgeChance")
+                            + " pCRIT" + getField(p, "criticalChance")
+                            + " pLS" + getField(p, "lifeStealChance")
                             + " | " + label + " " + e.getName()
                             + " eHP" + e.getMaxHealth() + " eATK" + e.getAttack()
                             + " | rounds" + r[1] + " " + (r[0] == 1 ? "W" : "L")
