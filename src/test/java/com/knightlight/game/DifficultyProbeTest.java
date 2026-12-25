@@ -75,6 +75,10 @@ public class DifficultyProbeTest {
                     if (kind == 0) {
                         EnemyType t = EnemyType.getRandomRegularMonster(floor);
                         e = new Enemy(0, 0, g.getDungeon(), t, t.name());
+                        e.maxHealth = level.getScaledEnemyHP();
+                        e.setCurrentHealth(e.maxHealth);
+                        e.setAttack(level.getScaledEnemyAttack());
+                        e.setArmor(level.getScaledEnemyDefense());
                     } else if (kind == 1) {
                         e = (Enemy) invokeDeclared(g, "spawnScaledSpecial", level,
                                 EnemyType.getRandomTitan(), 1f, "PROBE");
