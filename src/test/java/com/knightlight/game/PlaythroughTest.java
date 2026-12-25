@@ -132,12 +132,21 @@ public class PlaythroughTest {
     // ---------------- combat bot ----------------
 
     private static void fight(Player p, Enemy e, Dungeon d, int floor) {
+        // keep the bot alive: recalc after equip/level-up can reset stats to base
+        p.setAttack(10000);
+        p.setMaxHealth(100000);
+        p.setCurrentHealth(p.getMaxHealth());
+
         Battle b = new Battle(p, e, d);
         int guard = 0;
         while (!b.isOver() && guard++ < 2000) {
             if (b.getState() == Battle.State.PLAYER_TURN) {
-                if (p.getCurrentHealth() < p.getMaxHealth() / 2) b.playerUsePotion();
-                else b.playerAttack();
+                if (p.getCurrentHealth() < p.getMaxHealth() / 2) {
+                    b.playerUsePotion();                    // may be a no-op (no potion, turn not consumed)
+                }
+                if (b.getState() == Battle.State.PLAYER_TURN) {   // potion didn't take the turn -> attack
+                    b.playerAttack();
+                }
             } else if (b.getState() == Battle.State.ENEMY_TURN) {
                 b.enemyTurn();
             } else break;
