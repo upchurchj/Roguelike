@@ -1,6 +1,8 @@
 package com.knightlight.game;
 
 import java.io.Serializable;
+import java.io.IOException;
+import java.io.ObjectInputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -27,6 +29,7 @@ public class InventorySystem implements Serializable {
 
     private Map<Integer, Equipment> equipmentSlots;
     private List<Equipment> inventory;
+    private List<Equipment> artifactPieces = new ArrayList<>();
     private int healthPotions;
     private int maxItemCapacity;
 
@@ -35,6 +38,16 @@ public class InventorySystem implements Serializable {
         this.inventory = new ArrayList<>();
         this.healthPotions = GameBalance.PLAYER_INITIAL_POTIONS;
         this.maxItemCapacity = GameBalance.INVENTORY_CAPACITY;
+    }
+
+    private void readObject(ObjectInputStream in)
+            throws IOException, ClassNotFoundException {
+        in.defaultReadObject();
+        if (equipmentSlots == null) equipmentSlots = new HashMap<>();
+        if (inventory == null) inventory = new ArrayList<>();
+        if (artifactPieces == null) artifactPieces = new ArrayList<>();
+        Equipment legacy = equipmentSlots.remove(ItemType.SLOT_ARTIFACT);
+        if (legacy != null && !artifactPieces.contains(legacy)) artifactPieces.add(legacy);
     }
 
     private boolean isArtifact(Equipment item) {
@@ -72,19 +85,20 @@ public class InventorySystem implements Serializable {
      * full the add is refused so no item is ever lost.
      */
     private boolean equipArtifactSafely(Equipment item) {
-        Equipment existing = equipmentSlots.get(ItemType.SLOT_ARTIFACT);
-        if (existing != null && existing != item) {
-            if (!canAdd(existing)) {
-                android.util.Log.w("InventorySystem",
-                    "⚠️ FULL - cannot shelve artifact " + existing.getName()
-                        + ", refusing " + item.getName());
-                return false;
+        if (item == null) return false;
+        for (Equipment p : artifactPieces) {
+            if (p == item || (p != null && p.getUniqueId().equals(item.getUniqueId()))) {
+                return true;
             }
-            inventory.add(existing);
-            android.util.Log.d("InventorySystem",
-                "💫 SHELVED artifact " + existing.getName() + " to backpack");
         }
-        equipmentSlots.put(ItemType.SLOT_ARTIFACT, item);
+        if (artifactPieces.size() >= 3) {
+            android.util.Log.w("InventorySystem",
+                "FULL - 3 artifacts already equipped, refusing " + item.getName());
+            return false;
+        }
+        artifactPieces.add(item);
+        android.util.Log.d("InventorySystem",
+            "EQUIPPED artifact " + item.getName() + " (" + artifactPieces.size() + "/3)");
         return true;
     }
 
@@ -198,6 +212,12 @@ public class InventorySystem implements Serializable {
         Equipment toEquip = inventory.get(index);
         if (toEquip == null || toEquip.getType() == null) return false;
         if (toEquip.getType().getSlotId() != type.getSlotId()) return false;
+        if (isArtifact(toEquip)) {
+            inventory.remove(index);
+            boolean okArt = equipArtifactSafely(toEquip);
+            if (!okArt) inventory.add(index, toEquip);
+            return okArt;
+        }
 
         Equipment previouslyEquipped = equipmentSlots.get(type.getSlotId());
         if (previouslyEquipped != null && countByType(type) - 1 >= capFor(type)) {
@@ -232,6 +252,14 @@ public class InventorySystem implements Serializable {
 
     public boolean unequip(ItemType type) {
         if (type == null) return false;
+        if (type == ItemType.ARTIFACT) {
+            int moved = 0;
+            while (!artifactPieces.isEmpty() && canAdd(artifactPieces.get(0))) {
+                inventory.add(artifactPieces.remove(0));
+                moved++;
+            }
+            return moved > 0;
+        }
         Equipment toUnequip = equipmentSlots.get(type.getSlotId());
         if (toUnequip == null) return false;
         if (!canAdd(toUnequip)) return false;
@@ -243,10 +271,14 @@ public class InventorySystem implements Serializable {
 
     public Equipment getEquipped(ItemType type) {
         if (type == null) return null;
+        if (type == ItemType.ARTIFACT) {
+            return artifactPieces.isEmpty() ? null : artifactPieces.get(0);
+        }
         return equipmentSlots.get(type.getSlotId());
     }
 
     public boolean hasEquipped(ItemType type) {
+        if (type == ItemType.ARTIFACT) return !artifactPieces.isEmpty();
         return type != null && equipmentSlots.containsKey(type.getSlotId());
     }
 
@@ -287,20 +319,30 @@ public class InventorySystem implements Serializable {
 
     /** Currently equipped items only (NOT backpack). Use for stat math. */
     public List<Equipment> getEquippedItems() {
-        return new ArrayList<>(equipmentSlots.values());
+        List<Equipment> all = new ArrayList<>(equipmentSlots.values());
+        all.addAll(artifactPieces);
+        return all;
     }
 
     /** Force an item directly into its slot. Used by save/load and battle sync. */
     public void forceEquip(Equipment item) {
         if (item == null || item.getType() == null) return;
+        if (isArtifact(item)) {
+            for (Equipment p : artifactPieces) {
+                if (p != null && p.getUniqueId().equals(item.getUniqueId())) return;
+            }
+            if (artifactPieces.size() < 3) artifactPieces.add(item);
+            return;
+        }
         equipmentSlots.put(item.getType().getSlotId(), item);
-        android.util.Log.d("InventorySystem", "⚡ FORCE EQUIP: " + item.getName()
+        android.util.Log.d("InventorySystem", "FORCE EQUIP: " + item.getName()
             + " to " + item.getType().getDisplayName());
     }
 
     public List<Equipment> getAllEquipment() {
         List<Equipment> all = new ArrayList<>(inventory);
         all.addAll(equipmentSlots.values());
+        all.addAll(artifactPieces);
         return all;
     }
 
@@ -386,6 +428,9 @@ public class InventorySystem implements Serializable {
         for (Equipment eq : equipmentSlots.values()) {
             if (eq != null) total += eq.getAttackBonus();
         }
+        for (Equipment eq : artifactPieces) {
+            if (eq != null) total += eq.getAttackBonus();
+        }
         return total;
     }
 
@@ -394,12 +439,18 @@ public class InventorySystem implements Serializable {
         for (Equipment eq : equipmentSlots.values()) {
             if (eq != null) total += eq.getDefenseBonus();
         }
+        for (Equipment eq : artifactPieces) {
+            if (eq != null) total += eq.getDefenseBonus();
+        }
         return total;
     }
 
     public int getTotalHealth() {
         int total = GameBalance.PLAYER_MAX_HEALTH;
         for (Equipment eq : equipmentSlots.values()) {
+            if (eq != null) total += eq.getHealthBonus();
+        }
+        for (Equipment eq : artifactPieces) {
             if (eq != null) total += eq.getHealthBonus();
         }
         return total;

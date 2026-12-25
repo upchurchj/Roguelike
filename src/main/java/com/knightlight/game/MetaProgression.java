@@ -91,9 +91,6 @@ public final class MetaProgression {
         p.applyStartBonuses(atk, hp, armor);
         int shards = prismShards;
         if (shards > 0) {
-            int mult = (shards >= 3) ? 2 : 1; // all three -> doubled (exponential)
-            p.addMetaShardBonuses(40 * shards * mult, 40 * shards * mult,
-                    200 * shards * mult, 10 * shards * mult, 5 * shards * mult);
             if (p.getInventory() != null) {
                 for (int i = 1; i <= shards; i++) {
                     Equipment piece = Equipment.generateArtifact(i);

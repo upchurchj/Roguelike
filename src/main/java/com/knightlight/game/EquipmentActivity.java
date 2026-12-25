@@ -185,6 +185,10 @@ public class EquipmentActivity extends Activity {
         View btnBack = findViewById(R.id.btn_back);
         if (btnBack != null) {
             btnBack.setOnClickListener(v -> finish());
+            View btnMetaShop = findViewById(R.id.btn_meta_shop);
+            if (btnMetaShop != null) {
+                btnMetaShop.setOnClickListener(v -> MetaShopDialog.show(this, 0, null));
+            }
         }
 
         Log.d(TAG, "EquipmentActivity ready - Player Lvl " + player.getLevel() +

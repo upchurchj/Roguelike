@@ -240,7 +240,12 @@ public class Equipment implements Serializable {
         Equipment eq = new Equipment("Prism Shard " + shardNum, ItemType.fromSlotId(ItemType.SLOT_ARTIFACT), Rarity.MYTHIC);
         eq.uniqueId = "ARTIFACT_SHARD_" + shardNum;
         eq.isArtifact = true;
-        eq.attackBonus = 100; eq.defenseBonus = 100; eq.healthBonus = 500; eq.critChance = 50; eq.dodgeChance = 30;
+        int s = Math.max(1, Math.min(3, shardNum));
+        eq.attackBonus = (s == 1) ? 34 : 33;
+        eq.defenseBonus = (s == 1) ? 34 : 33;
+        eq.healthBonus = (s == 3) ? 166 : 167;
+        eq.critChance = (s == 3) ? 16 : 17;
+        eq.dodgeChance = 10;
         eq.saveVersion = CURRENT_SAVE_VERSION;
         return eq;
     }
