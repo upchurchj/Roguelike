@@ -324,8 +324,8 @@ public class Player extends Character implements Serializable {
         this.maxHealth = newMaxHealth;
 
         // Clamp percentages to reasonable limits
-        this.dodgeChance = Math.min(75, this.dodgeChance);
-        this.criticalChance = Math.min(75, this.criticalChance);
+        this.dodgeChance = Math.min(GameBalance.MAX_DODGE_PERCENT, this.dodgeChance);
+        this.criticalChance = Math.min(GameBalance.MAX_CRIT_PERCENT, this.criticalChance);
 
         // Preserve health when max health changes; never exceed new max
         if (this.maxHealth > prevMaxHealth) {

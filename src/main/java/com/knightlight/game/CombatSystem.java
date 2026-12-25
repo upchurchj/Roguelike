@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * FIXED: Crit chances read from GameBalance (single tuning source).
+ * Crit/dodge chances read from the acting entity; caps live in GameBalance.
  * FIXED: awardRewards clamps floor, never returns early leaving the
  * player unrewarded, and logs one clear loot outcome per drop.
  */
@@ -72,8 +72,12 @@ public class CombatSystem {
         int playerAttackVal = player.getAttack();
         int enemyDefense = enemy.getArmor();
 
+        if (SecureRandomUtil.chance(enemy.getDodgeChance() / 100.0)) {
+            appendLog("Enemy dodges!");
+            return;
+        }
         int damage = calculateDamage(playerAttackVal, enemyDefense);
-        boolean isCritical = SecureRandomUtil.chance(GameBalance.CRIT_CHANCE_PLAYER);
+        boolean isCritical = SecureRandomUtil.chance(player.getCriticalChance() / 100.0);
 
         if (isCritical) {
             damage *= 2;
@@ -85,7 +89,9 @@ public class CombatSystem {
         enemy.takeDamage(damage);
         if (player.getLifeStealChance() > 0 && damage > 0) {
             int before = player.getCurrentHealth();
-            player.heal(Math.max(1, damage * player.getLifeStealChance() / 100));
+            int lsCap = Math.max(1, player.getMaxHealth() * GameBalance.LIFESTEAL_HEAL_CAP_PERCENT / 100);
+            int lsHeal = Math.min(lsCap, damage * player.getLifeStealChance() / 100);
+            player.heal(Math.max(1, lsHeal));
             int gained = player.getCurrentHealth() - before;
             if (gained > 0) appendLog("\uD83E\uDE78 Life Steal healed " + gained + " HP");
         }
@@ -107,8 +113,12 @@ public class CombatSystem {
             return;
         }
 
+        if (SecureRandomUtil.chance(player.getDodgeChance() / 100.0)) {
+            appendLog("You dodge!");
+            return;
+        }
         int damage = calculateDamage(enemy.getAttack(), player.getArmor());
-        boolean isCritical = SecureRandomUtil.chance(GameBalance.CRIT_CHANCE_ENEMY);
+        boolean isCritical = SecureRandomUtil.chance(enemy.getCriticalChance() / 100.0);
         if (isCritical) damage *= 2;
         if (damageMultiplier != 1.0f) {
             damage = Math.max(1, Math.round(damage * damageMultiplier));

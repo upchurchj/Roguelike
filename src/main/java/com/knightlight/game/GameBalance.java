@@ -39,6 +39,13 @@ public final class GameBalance {
     public static final double CRIT_CHANCE_PLAYER = 0.15;
     public static final double CRIT_CHANCE_ENEMY = 0.10;
 
+    // ===== COMBAT STAT CAPS =====
+    /** Percent caps for entity dodge/crit rolls in combat. */
+    public static final int MAX_DODGE_PERCENT = 60;
+    public static final int MAX_CRIT_PERCENT = 60;
+    /** Lifesteal heal per hit, as percent of the healer's max HP. */
+    public static final int LIFESTEAL_HEAL_CAP_PERCENT = 2;
+
     // ===== ENEMY SCALING =====
     // Sub-exponential curves: enemy HP grows like floor^1.8 while player gear grows
     // linearly, so deep floors stay beatable. Tune here.
