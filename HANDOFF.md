@@ -1,80 +1,56 @@
+# KnightLight — Handoff (2026-12-25)
 
----
+## Project
+Android single-module roguelike, `com.knightlight.game`, developed in Termux at `~/roguelike`. Offline game: no network, no accounts, no server. The 26-page full-source audit `code-dump.txt` is in the workspace (quote page numbers when citing it). The file-by-file codebase reference and security audit are in this chat's earlier messages — search them rather than re-deriving. The 2026-12-21 appendix (HTML transcription recipe, seam contract, batch history) is kept as `HANDOFF-appendix-2026-12-21.md`.
 
-# APPENDIX (added 2026-12-21, same session)
+## Current state: green build, green tests
+- `./gradlew compileDebugJavaWithJavac compileReleaseJavaWithJavac -q` -> OK
+- `./gradlew testDebugUnitTest` -> both classes pass:
+  - `PlaythroughTest` 3/3: `everyEnemyTypeCanBeFought` (28/28 types), `levelUpPathReachesMax`, `ninetyNineFloorBotRun` (99 floors, ~2850 battles, ~195 chests, ~2500 gold tiles, 495 merchant buys, ~1080 forge tries, level 100, no exceptions).
+  - `SaveGameManagerTest` 14/14: signed round trip (floor, player/stairs coords, counters, map grid, explored, player level/gold/inventory, enemy name/HP), tampered payload, tampered tag, truncated file, unknown version, trailing bytes, allowlist rejection (`java.io.File`), non-`SaveGameData` payload, legacy accept-once-upgrade, legacy missing sidecar, legacy wrong checksum, `clearAutosave`, missing file, empty file.
+- HEAD `5adc6c3` on `feature/integrate-new-systems`, ahead of origin by 3; verified from a clean worktree (compile + both test classes).
+- `assembleRelease` **fails** on `validateSigningRelease: Keystore file not set` — release was previously signed outside Gradle. Unresolved, cosmetic blocker only (release source set compiles fine).
+- Verified via `aapt2 dump xmltree` on both APKs: only `MainActivity` exported (LAUNCHER), other three activities `exported=false`, `allowBackup=false`, `debuggable` only in debug APK, no cleartext traffic config. User also confirmed empirically: 10k ATK debug stat does not work in the signed APK — `BuildConfig.DEBUG` gating works.
 
-## A. Transcribing from ALL_SOURCE(11.28.26).html — READ FIRST
-- Structure: 17 pages, alphabetical files, TOC with anchor ids on p.1 (#enemy,
-  #equipment, #fovsystem...). Each file header states exact "N lines | M bytes" —
-  use that number to verify a heredoc landed complete.
-- CRITICAL: dump content is HTML-escaped (&lt; &gt; &amp;). Unescape before writing
-  any heredoc, or every generic (List<E>, Map<K,V>) and comparison (<, >, &&) breaks.
-  Switch-expression arrows appear as -&gt; (Equipment.SetBonus.getDescription).
-- Emoji literals (EnemyType skulls/clowns/ogres, Enemy fallback) may not survive
-  terminal paste. After landing EnemyType/Enemy, `wc -c` against the dump's stated
-  byte count and grep one emoji.
-- Enum constant `CLown` (capital L) is canonical. Do NOT "fix" the spelling — other
-  files reference it.
-- Verified page hits (approx.): p.4–5 Enemy/EnemyType/Equipment/EquipmentActivity/
-  DungeonLevel/DungeonManager; p.15 SecureRandomUtil-tail/SetBonusManager; p.16
-  SoundManager; p.13 Pathfinder; p.6–7 ExperienceSystem/FOVSystem. Locate the rest
-  via the p.1 TOC.
+Pre-push check (catches untracked classes and broken commits — it did once):
+`git worktree add ~/verify-tree HEAD && (cd ~/verify-tree && ./gradlew compileDebugJavaWithJavac -q && ./gradlew testDebugUnitTest 2>&1 | tail -5) ; git worktree remove --force ~/verify-tree`
 
-## B. Heredoc landing recipe (proven — this fixed ItemType)
-After EVERY file write, before any rebuild:
-  wc -l FILE && head -3 FILE && grep -c "SIGNATURE_TOKEN" FILE
-Pass = line count matches dump header, package line intact on its own line,
-declaration on next line, token count sane. Fail = re-emit. Terminal wrap can glue
-lines silently; never trust a paste without this check. Always use quoted <<'EOF'.
+## Changes applied (backups beside each file, gitignored as `*.bak*`)
+1. `Pathfinder.hasLineOfSight` — added a `guard = dx+dy+2` loop bound + trailing `return false` (belt-and-braces; see corrections).
+2. `Battle.playerAttack` — removed dead `&& enemy != null` check (applied by the unique-anchor script; `grep -n "dungeon != null && enemy != null"` should return nothing).
+3. `Battle.enemyTurn` — clearing a defeated enemy now only overwrites `TILE_BOSS`, never stairs/special tiles.
+4. `src/debug/.../DebugConfig.java` (`FORCE_LOOT=true`) and `src/release/.../DebugConfig.java` (`false`); `GameBalance` delegates `DEBUG_FORCE_LOOT`/`DEBUG_MODE` to `DebugConfig`.
+5. `build.gradle` — `testOptions { unitTests { returnDefaultValues = true; ... testLogging } }` and `testImplementation 'junit:junit:4.13.2'`.
+6. `src/test/java/com/knightlight/game/PlaythroughTest.java` — headless bot (reflective factories: adapt to real constructor signatures if `Game`/`Enemy` change).
+7. `SaveGameManager.java` — `MacSigner` interface (package-private), `keystoreMac` kept as the production signer, `setMacSignerForTests(s)` test hook (`null` restores the keystore signer).
+8. `src/test/java/com/knightlight/game/SaveGameManagerTest.java` — 14 tests; uses a temp `saves/` dir (`Files.createTempDirectory`) and a fixed HmacSHA256 key via the hook; never touches the real autosave or the keystore.
+9. `.gitignore` — added `*.patchbak*`, `fix_*.py`, `fix-*.sh`.
 
-## C. Seam contract — these pairs MUST agree after restore
-- Player/Battle/etc. -> Character: protected fields x,y,maxHealth,currentHealth,
-  attack,armor,dodgeChance,criticalChance; ctor (int,int,int,int); non-final;
-  implements Serializable.
-- Battle -> CombatSystem: `new CombatSystem(player, enemy)` (2-arg ctor), PUBLIC
-  playerAttack()/enemyAttack(), awardRewards(...), getCombatLog().
-- Battle/other -> Enemy: getCurrentHealth(), isDefeated() (== isDefeated||!isAlive),
-  setDefeated(bool), getExperienceReward(), getGoldReward(), ctors
-  (x,y,dungeon,type,name) and 9-arg boss ctor; leveling: setLevel/getLevel,
-  applyLevelScaling() private.
-- InventorySystem -> Equipment: inner class Equipment.SetBonus (with Type enum:
-  ATTACK_UP,DEFENSE_UP,HEALTH_UP,DODGE_UP,CRIT_UP), getSetID(), getHpBonus(),
-  isArtifact(), generateSetBonus(ItemType) public static.
-- Enemy/spawners -> EnemyType: getEmoji/getBaseHealth/getBaseAttack/getBaseArmor/
-  getBaseDodge/getXpReward, getRandomRegularMonster(int floor).
-- DungeonManager -> GameBalance.MAX_DUNGEON_FLOOR (verify exists in the 61-line
-  GameBalance during the consistency grep).
-- MainActivity -> EquipmentActivity (launch) -> player.getInventory() +
-  InventorySystem SetBonus API.
-If a canonical restore makes a PATCHED file fail to compile, do not blanket-revert:
-read the patched file's call site and reconcile the smaller side.
+## Corrections (don't re-litigate)
+- `Pathfinder.hasLineOfSight` does terminate on its own; the "infinite loop" finding was retracted.
+- `Enemy.findFleeStep` `Float.MIN_VALUE` bug was already fixed in source.
+- Test-reader bug: `tc.find("failure") or tc.find("error")` swallows failures (Element truthiness) — use `is not None`.
 
-## D. Pre-restore error baseline (for judging progress)
-~200 errors / 5 files approx.: Battle 26, CombatSystem 18, Enemy 4,
-InventorySystem 38 residual (down from 114 pre-ItemType-fix), Player remainder.
-EXPECTATION: after section-2 restores land correctly, the cross-seam errors vanish
-~wholesale. Leftover errors should be few and localized — investigate those as real
-merge conflicts, not noise. If counts stay high, suspect a heredoc didn't land
-(Section B check) before suspecting logic.
+## Audit disposition
+- **Closed:** exported activities, `allowBackup`, debuggable, `DEBUG_FORCE_LOOT` release safety (now structural), debug-stats gating (user-verified), `enemyTurn` tile overwrite, save-path allowlist (`SaveGameManager.AllowlistedInputStream`), save/load round-trip and fail-closed behaviour (`SaveGameManagerTest`, 14 tests).
+- **Open, ranked:** 1 Intent extras still carry `Serializable` Player/Enemy (local-only risk now; hygiene) — `getSerializable` at `BattleActivity:60-61`, `MainActivity:159`, `InventoryActivity:53`, `EquipmentActivity:110`. 2 `Equipment` public mutable fields encapsulation. 3 `CombatSystem` threading (main-thread discipline). 4 Release logging wrapper + narrowing 38 `catch (Exception)` (keep CrashHandler's and LootTable's). 5 Dead code: `EquipmentView`, unused `ReadWriteLock` in `InputValidator`, `Inventory` vs `InventorySystem`, duplicate rarity table `Palette` vs `EquipmentActivity`, `EQUIPMENT_SLOTS=10` vs 11 slots.
+6 Merge artefacts in `Game` ~360-403, `GameView` 139-140/931-932, `Enemy:168`.
 
-## E. Batch history & open decisions
-- Batch 6 (landed): compileSdk 36 / minSdk 26 / targetSdk 36, buildConfig true,
-  manifest android:name=".KnightLightApplication", DEBUG_MODE=BuildConfig.DEBUG.
-- Batches 1–5 (landed earlier, details summarized): patched Battle, Player,
-  InventorySystem, GameView, MainActivity; BattleActivity/BattleView status
-  uncertain ("?") — classify in step 1 before assuming.
-- Open decisions: (1) Java VERSION_11 -> VERSION_17 bump — recommended YES,
-  awaiting user one-liner; needed for Equipment switch expressions. (2) Autosave
-  serialization replacement: KLS2 vs HMAC-tagged stream — post-green.
+## Known weaknesses in SaveGameManager (from reading it)
+- Signed path fails silently: `saveGame` returns false and only logs; `loadLatestGame` returns null for "no save" and "unreadable" alike, and MainActivity treats both the same. A persistent keystore failure would start a fresh game every launch with no user-visible signal. Track `saveGame`'s return at `MainActivity:618`.
+- Non-`MAGIC` files all route to the legacy path, so a bit-flip in a signed header logs "legacy, no sidecar" rather than "corrupt header".
+- Allowlist prefix `"java.util."` is wider than the object graph needs.
 
-## F. Workflow notes
-- User runs commands in Termux and pastes output back as attachments named
-  pasted-content-YYYY-MM-DD...txt. Long outputs truncate; hence full-log + tally
-  protocol, never tail -30.
-- Preference: one variable at a time, explicit numbered commands, diagnose before
-  emitting code. No code emitted without a diagnostic or dump citation backing it.
-- /tmp unwritable; logs to ~/build.log. Wrapper is ./gradlew. lanterna jar in lib/
-  is legitimate.
-- Next-session first actions, in order: (1) user answers Java-17 question,
-  (2) wc -lc classification of the 22 clean files, (3) restores in dependency order
-  (main handoff, section NEXT SESSION EXECUTION ORDER), (4) tally rebuild.
+## Hard-won lessons
+- `Game` constructs its own `Player` and ignores the one passed in (`samePlayer=false`) — everything must go through `game.getPlayer()`.
+- `Battle.playerUsePotion()` is a no-op when out of potions/full — turn is not consumed; a bot loop must check state after and attack instead.
+- Honest level 100 is unreachable by XP (threshold `100*1.5^(lvl-1)`); tests use `setLevel(100)`.
+- In debug builds `DebugConfig.FORCE_LOOT=true` -> every kill drops loot; test numbers aren't representative of release drop rates.
+- Save tests cannot reach the real HMAC path: the key lives in `AndroidKeyStore`, absent on the JVM. `SaveGameManager.setMacSignerForTests(MacSigner)` installs a fixed-key signer; pass `null` to restore the keystore signer (production default).
+- A green local build does not mean a complete commit: a clean worktree is the cheap guard (once missed 7 untracked classes).
+- `/tmp` is unwritable in Termux; worktrees/logs go under `$HOME`.
+- JSON-ish heredoc patches: a `SKIP (already applied)` result is unreliable when the replacement text is generic — verify with grep.
+
+## Suggested next session opener
+`cd ~/roguelike && ./gradlew testDebugUnitTest 2>&1 | tail -5`
+then pick up open item 1 — Intent extras: paste the `getSerializable` call sites and the matching `putExtra` side.
