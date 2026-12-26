@@ -137,7 +137,13 @@ public class CombatSystem {
     }
 
     private int calculateDamage(int attack, int defense) {
-        int base = attack - (int) (defense * GameBalance.DEFENSE_REDUCTION_MULTIPLIER);
+        int base;
+        if (GameBalance.MITIGATION_K > 0.0) {
+            double eff = defense * GameBalance.DEFENSE_REDUCTION_MULTIPLIER;
+            base = (int) Math.round(attack * GameBalance.MITIGATION_K / (GameBalance.MITIGATION_K + eff));
+        } else {
+            base = attack - (int) (defense * GameBalance.DEFENSE_REDUCTION_MULTIPLIER);
+        }
         int spread = Math.max(1, Math.abs(base) / 4);
         int variance = SecureRandomUtil.nextInt(spread * 2 + 1) - spread; // -25% .. +25%
         return Math.max(1, base + variance);

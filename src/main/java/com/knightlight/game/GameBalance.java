@@ -55,6 +55,14 @@ public final class GameBalance {
     public static final int ENEMY_ATTACK_BASE = 5;
     public static final double ENEMY_ATTACK_PER_FLOOR = 5.5;
     public static final double ENEMY_ATTACK_QUAD = 0.06;
+
+    // ===== STRUCTURAL-BALANCE KNOBS (defaults inert = legacy formulas) =====
+    /** Multiplier on the quadratic attack term: 1.0 = current curve, 0.0 = flattened. */
+    public static final double ENEMY_ATTACK_QUAD_MULT = 0.0;
+    /** >0 switches damage to ratio mitigation attack*K/(K + defense*0.5); 0 = legacy flat subtraction. */
+    public static final double MITIGATION_K = 11.5;
+    /** itemScore defense weight (was fixed 1.5). */
+    public static final double W_DEFENSE_SCORE = 1.5;
     public static final double ENEMY_DEFENSE_BASE = 1.0;
     public static final double ENEMY_DEFENSE_PER_FLOOR = 0.75;
 

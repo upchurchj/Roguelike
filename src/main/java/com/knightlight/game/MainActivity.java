@@ -298,7 +298,8 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
                 + GameBalance.ENEMY_HP_COEFF * Math.pow(bossFloor, GameBalance.ENEMY_HP_EXPONENT));
         double bf = bossFloor - 1;
         int floorAtk = (int) Math.round(GameBalance.ENEMY_ATTACK_BASE
-                + GameBalance.ENEMY_ATTACK_PER_FLOOR * bf + GameBalance.ENEMY_ATTACK_QUAD * bf * bf);
+                + GameBalance.ENEMY_ATTACK_PER_FLOOR * bf
+                + GameBalance.ENEMY_ATTACK_QUAD * GameBalance.ENEMY_ATTACK_QUAD_MULT * bf * bf);
         int bossMaxHealth = Math.max(GameBalance.BOSS_BASE_HEALTH + (playerLevel * GameBalance.BOSS_HEALTH_PER_LEVEL),
                 Math.round(floorHp * 2.0f));
         int bossAttack = Math.max(GameBalance.BOSS_BASE_ATTACK + (playerLevel * GameBalance.BOSS_ATTACK_PER_LEVEL),

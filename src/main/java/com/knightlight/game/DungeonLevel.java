@@ -37,7 +37,7 @@ public class DungeonLevel {
         double f = floorNumber - 1;
         return (int) Math.round(GameBalance.ENEMY_ATTACK_BASE
                 + GameBalance.ENEMY_ATTACK_PER_FLOOR * f
-                + GameBalance.ENEMY_ATTACK_QUAD * f * f);
+                + GameBalance.ENEMY_ATTACK_QUAD * GameBalance.ENEMY_ATTACK_QUAD_MULT * f * f);
     }
     public int getScaledEnemyDefense() {
         return Math.max(0, (int) Math.round(GameBalance.ENEMY_DEFENSE_BASE

@@ -115,16 +115,22 @@ public class InventorySystem implements Serializable {
     // Higher score = better item. Deliberately ignores set bonuses: valuing
     // "the set you almost have" is a build choice, not a stat.
     public static final double W_ATTACK  = 2.0;
-    public static final double W_DEFENSE = 1.5;
+    public static final double W_DEFENSE = GameBalance.W_DEFENSE_SCORE;
     public static final double W_HP      = 0.5;
     public static final double W_DODGE   = 1.0;
     public static final double W_CRIT    = 1.0;
 
     public static double itemScore(Equipment eq) {
         if (eq == null) return Double.NEGATIVE_INFINITY;
-        return eq.getAttackBonus() * W_ATTACK
-             + eq.getDefenseBonus() * W_DEFENSE
-             + eq.getHealthBonus() * W_HP
+        // Forge-aware: mirrors Player.recalculateStatsFromEquipment / Game.effectiveStats,
+        // so an upgraded item is scored on the stats it actually grants.
+        int ups = eq.getUpgradeCount();
+        int atk = eq.getAttackBonus() + (eq.getAttackBonus() > 0 ? ups * GameBalance.UPGRADE_ATTACK_PER_LEVEL : 0);
+        int def = eq.getDefenseBonus() + (eq.getDefenseBonus() > 0 ? ups * GameBalance.UPGRADE_DEFENSE_PER_LEVEL : 0);
+        int hp = eq.getHealthBonus() + (eq.getHealthBonus() > 0 ? ups * GameBalance.UPGRADE_HEALTH_PER_LEVEL : 0);
+        return atk * W_ATTACK
+             + def * W_DEFENSE
+             + hp * W_HP
              + eq.getDodgeChance() * W_DODGE
              + eq.getCritChance() * W_CRIT;
     }
