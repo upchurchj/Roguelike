@@ -27,6 +27,8 @@ public class BotRunTest {
     private static final double KILL_HEAL_PCT = 0.0;
     /** Multiplies XP awarded per kill; 1.0 disables. */
     private static final double EXP_MULTIPLIER = 1.0;
+    /** qualityShift percent added to chest/merchant loot; 0 disables. */
+    private static final int LOOT_QUALITY_SHIFT = 0;
     /** Fraction of max HP restored between floors; 0.0 disables. */
     private static final double REST_HEAL_PCT = 0.0;
     /** Per level: 3 points -> 1 HP, 1 ATK, 1 DEF. */
@@ -122,7 +124,7 @@ public class BotRunTest {
         LootTable lt = LootTable.getInstance();
         InventorySystem inv = p.getInventory();
         for (int i = 0; i < chestCount; i++) {
-            Equipment item = lt.generateLoot(Math.max(1, Math.min(floor, 99)), 0.5, p.getRarityDropBonus());
+            Equipment item = lt.generateLoot(Math.max(1, Math.min(floor, 99)), 0.5, p.getRarityDropBonus(), LOOT_QUALITY_SHIFT);
             if (item == null) continue;
             if (inv != null && inv.addEquipmentWithAutoEquip(item)) {
                 p.recalculateStatsFromEquipment();
@@ -197,6 +199,7 @@ public class BotRunTest {
         System.out.println("BOT start runs=" + RUNS + " fightFraction=" + FIGHT_FRACTION
                 + " restHeal=" + REST_HEAL_PCT
                 + " expMult=" + EXP_MULTIPLIER
+                + " lootQ=" + LOOT_QUALITY_SHIFT
                 + " killHeal=" + KILL_HEAL_PCT
                 + " merchant=" + USE_MERCHANT + " chests=" + USE_CHESTS + " forge=" + USE_FORGE + "(+" + FORGE_TARGET + "/item)"
                 + " spend=" + SPEND_HP + "hp/" + SPEND_ATK + "atk/" + SPEND_DEF + "def"
