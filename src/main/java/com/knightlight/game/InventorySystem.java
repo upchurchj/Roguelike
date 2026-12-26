@@ -120,10 +120,11 @@ public class InventorySystem implements Serializable {
     public static final double W_DODGE   = 1.0;
     public static final double W_CRIT    = 1.0;
 
+    public static final double W_LIFESTEAL = 6.0;
+    public static final double W_RARITYDROP = 1.5;
+
     public static double itemScore(Equipment eq) {
         if (eq == null) return Double.NEGATIVE_INFINITY;
-        // Forge-aware: mirrors Player.recalculateStatsFromEquipment / Game.effectiveStats,
-        // so an upgraded item is scored on the stats it actually grants.
         int ups = eq.getUpgradeCount();
         int atk = eq.getAttackBonus() + (eq.getAttackBonus() > 0 ? ups * GameBalance.UPGRADE_ATTACK_PER_LEVEL : 0);
         int def = eq.getDefenseBonus() + (eq.getDefenseBonus() > 0 ? ups * GameBalance.UPGRADE_DEFENSE_PER_LEVEL : 0);
@@ -132,7 +133,9 @@ public class InventorySystem implements Serializable {
              + def * W_DEFENSE
              + hp * W_HP
              + eq.getDodgeChance() * W_DODGE
-             + eq.getCritChance() * W_CRIT;
+             + eq.getCritChance() * W_CRIT
+             + eq.getLifeStealChance() * W_LIFESTEAL
+             + eq.getRarityDropBonus() * W_RARITYDROP;
     }
 
     /** One-arg form: reads the user's Auto-equip best toggle. */
@@ -187,6 +190,25 @@ public class InventorySystem implements Serializable {
                 android.util.Log.d("InventorySystem", "🎒 STASHED: " + item.getName()
                     + (autoEquipBest ? " (not an upgrade)" : " (auto-equip best OFF)"));
                 return true;
+            }
+            // AUTO-SELL weaker: bag full for this type -> drop the weakest same-type item
+            // if this one scores higher (never touches a worn item).
+            if (autoEquipBest) {
+                int weakest = -1;
+                double weakestScore = Double.MAX_VALUE;
+                for (int k = 0; k < inventory.size(); k++) {
+                    Equipment e = inventory.get(k);
+                    if (e == null || e.getType() != type) continue;
+                    double sc = itemScore(e);
+                    if (sc < weakestScore) { weakestScore = sc; weakest = k; }
+                }
+                if (weakest >= 0 && itemScore(item) > weakestScore) {
+                    Equipment junk = inventory.remove(weakest);
+                    inventory.add(item);
+                    android.util.Log.d("InventorySystem", "\u267B AUTO-REPLACED weak "
+                        + junk.getName() + " with " + item.getName());
+                    return true;
+                }
             }
             android.util.Log.w("InventorySystem", "⚠️ FULL - cannot add " + item.getName()
                 + ", queuing to pending loot");

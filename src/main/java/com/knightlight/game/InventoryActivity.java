@@ -214,10 +214,22 @@ public class InventoryActivity extends Activity {
 
         List<Equipment> backpack = inventory.getInventory();
         if (backpack != null) {
+            List<Equipment> pool = new ArrayList<>();
             for (Equipment eq : backpack) {
                 if (eq == null) continue;
                 if (filter != null && eq.getType() != filter) continue;
-                if (equipped != null && eq.getUniqueId().equals(equipped.getUniqueId())) continue;
+                if (equipped != null && eq.getUniqueId() != null
+                        && eq.getUniqueId().equals(equipped.getUniqueId())) continue;
+                pool.add(eq);
+            }
+            // Best first: highest rarity tier, then highest effective score.
+            java.util.Collections.sort(pool, (a, b) -> {
+                int ra = a.getRarity() != null ? a.getRarity().getTier() : 0;
+                int rb = b.getRarity() != null ? b.getRarity().getTier() : 0;
+                if (ra != rb) return Integer.compare(rb, ra);
+                return Double.compare(InventorySystem.itemScore(b), InventorySystem.itemScore(a));
+            });
+            for (Equipment eq : pool) {
                 shownItems.add(eq);
                 shownLabels.add(formatEquipmentName(eq));
             }

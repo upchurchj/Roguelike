@@ -1736,6 +1736,15 @@ public class GameView extends View {
             markFogDirty();
 
             char tile = d.getTile(newX, newY);
+            if (tile == Dungeon.TILE_MERCHANT || tile == Dungeon.TILE_FORGE) {
+                for (int q = 0; q < 9; q++) stopAutoMove(q);
+                if (listener != null) {
+                    if (tile == Dungeon.TILE_MERCHANT) listener.onMerchantRequested();
+                    else listener.onForgeRequested();
+                }
+                checkEncounter();
+                return;
+            }
             if (tile == Dungeon.TILE_STAIRS) {
                 Toast.makeText(getContext(), "Standing on stairs — tap 🚪 to descend",
                         Toast.LENGTH_LONG).show();
@@ -1814,6 +1823,11 @@ public class GameView extends View {
             game.playerMove(0, dy);
         }
         markFogDirty();
+        if (player.getX() == targetX && player.getY() == targetY && listener != null) {
+            char landed = dungeon.getTile(player.getX(), player.getY());
+            if (landed == Dungeon.TILE_MERCHANT) listener.onMerchantRequested();
+            else if (landed == Dungeon.TILE_FORGE) listener.onForgeRequested();
+        }
         checkEncounter();
         if (listener != null) listener.onPlayerMoved();
 

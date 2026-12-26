@@ -121,7 +121,9 @@ public class Game {
                     }
                     char existing = dungeon.getTile(cx, cy);
                     if (existing == Dungeon.TILE_CHEST || existing == Dungeon.TILE_STAIRS
-                            || existing == Dungeon.TILE_BOSS) {
+                            || existing == Dungeon.TILE_BOSS
+                            || existing == Dungeon.TILE_MERCHANT || existing == Dungeon.TILE_FORGE
+                            || existing == Dungeon.TILE_TREASURE_DOOR) {
                         occupied = true;
                     }
 
@@ -283,10 +285,15 @@ public class Game {
         enemies.add(e);
         Log.d("Game", label + " " + type.name() + " spawned at (" + fx + "," + fy + ") HP " + e.maxHealth);
         if (type.isTitan() || type == EnemyType.UNICORN) {
-            pendingAnnouncement = "⚠️ " + label + " on this floor!";
+            String note = "\u26A0\uFE0F " + label + " on this floor!";
+            pendingAnnouncement = (pendingAnnouncement == null || pendingAnnouncement.isEmpty())
+                    ? note : pendingAnnouncement + "  \u2022  " + note;
         }
         return e;
     }
+
+        /** Sets the one-shot HUD message shown by GameView (shard/key pickups). */
+    public void setPickupMessage(String msg) { this.lastPickupMessage = msg; }
 
     public String consumePickupMessage() {
         String msg = lastPickupMessage;

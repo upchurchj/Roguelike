@@ -302,6 +302,7 @@ public class Dungeon {
         }
         char tile = tiles[y][x];
         return tile == TILE_FLOOR || tile == TILE_GOLD || tile == TILE_TRAP
+                || tile == TILE_MERCHANT || tile == TILE_FORGE
                 || tile == TILE_BOSS
                 || tile == TILE_STAIRS || tile == TILE_CHEST;
     }

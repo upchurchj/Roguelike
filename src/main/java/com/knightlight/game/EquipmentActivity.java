@@ -175,6 +175,7 @@ public class EquipmentActivity extends Activity {
         setupClickListeners();
         updateDisplay();
         setupAutoEquipToggle();
+        setupMetaCounter();
 
         // HUD slot tap: open the inventory filtered to the tapped slot.
         ItemType hudTarget = GameView.consumePendingInventoryTarget();
@@ -351,6 +352,7 @@ public class EquipmentActivity extends Activity {
             setBonusText.setVisibility(View.GONE);
         }
 
+        refreshMetaCounter();
         Log.d(TAG, "Updated stats: HP=" + player.getMaxHealth() +
               " ATK=" + player.getAttack() + " DEF=" + player.getArmor());
     }
@@ -534,6 +536,44 @@ public class EquipmentActivity extends Activity {
         });
         container.addView(autoEquipToggle, 0);
         refreshAutoEquipToggle();
+    }
+
+    private TextView metaCounter;
+
+    private void setupMetaCounter() {
+        View root = findViewById(R.id.equipmentRoot);
+        if (!(root instanceof ViewGroup) || ((ViewGroup) root).getChildCount() == 0) return;
+        View first = ((ViewGroup) root).getChildAt(0);
+        if (!(first instanceof ViewGroup)) return;
+        ViewGroup container = (ViewGroup) first;
+        metaCounter = new TextView(this);
+        metaCounter.setLayoutParams(new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, dp(52)));
+        metaCounter.setGravity(Gravity.CENTER);
+        metaCounter.setTextSize(14f);
+        metaCounter.setTypeface(null, android.graphics.Typeface.BOLD);
+        metaCounter.setTextColor(0xFFFFD166);
+        metaCounter.setBackground(getResources().getDrawable(R.drawable.panel, getTheme()));
+        container.addView(metaCounter, 0);
+        refreshMetaCounter();
+    }
+
+    private void refreshMetaCounter() {
+        if (metaCounter == null || player == null) return;
+        StringBuilder sb = new StringBuilder();
+        sb.append("\uD83D\uDD11 Prism Keys: ").append(MetaProgression.getPrismKeyCount());
+        sb.append("   \uD83D\uDFE3 Shards: ").append(MetaProgression.getPrismShardCount()).append("/3");
+        if (inventorySystem != null) {
+            StringBuilder eq = new StringBuilder();
+            for (Equipment e : inventorySystem.getEquippedItems()) {
+                if (e != null && e.isArtifact()) {
+                    if (eq.length() > 0) eq.append(", ");
+                    eq.append(e.getName());
+                }
+            }
+            if (eq.length() > 0) sb.append("\n\u2728 Equipped: ").append(eq);
+        }
+        metaCounter.setText(sb.toString());
     }
 
     private void refreshAutoEquipToggle() {

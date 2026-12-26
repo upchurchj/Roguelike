@@ -193,10 +193,22 @@ public class CombatSystem {
                 player.recalculateStatsFromEquipment();
                 appendLog("🌟 Prism Shard " + piece + "/3 obtained!"
                         + (shardAdded ? "" : " (bag full - queued)"));
+
+                if (MainActivity.getInstance() != null && MainActivity.getInstance().getGame() != null) {
+                    MainActivity.getInstance().getGame().setPickupMessage(
+                        "\uD83C\uDF1F Prism Shard " + piece + "/3 obtained!"
+                        + (shardAdded ? "" : " (bag full - queued)"));
+                }
             } else {
                 MetaProgression.grantPrismKey();
                 appendLog("🔑 Prism Shards complete — Prism Key obtained (keys: "
                         + MetaProgression.getPrismKeyCount() + ")");
+
+                if (MainActivity.getInstance() != null && MainActivity.getInstance().getGame() != null) {
+                    MainActivity.getInstance().getGame().setPickupMessage(
+                        "\uD83D\uDD11 Prism Key obtained (keys: "
+                        + MetaProgression.getPrismKeyCount() + ")");
+                }
             }
         }
 
