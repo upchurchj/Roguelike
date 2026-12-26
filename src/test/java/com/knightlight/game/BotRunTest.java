@@ -29,6 +29,14 @@ public class BotRunTest {
     private static final double EXP_MULTIPLIER = 1.0;
     /** qualityShift percent added to chest/merchant loot; 0 disables. */
     private static final int LOOT_QUALITY_SHIFT = 0;
+    /** Enemy-curve sensitivity: multiply enemy HP / ATK at battle entry. 1.0 = inert baseline. */
+    private static final double ENEMY_HP_MULT = 1.0;
+    private static final double ENEMY_ATK_MULT = 1.0;
+    /** Player DEF sensitivity: multiplies baseArmor once per run. 1.0 = inert baseline. */
+    private static final double PLAYER_ARMOR_MULT = 1.0;
+    private static Player armorScaledFor = null;
+
+
     /** Fraction of max HP restored between floors; 0.0 disables. */
     private static final double REST_HEAL_PCT = 0.0;
     /** Per level: 3 points -> 1 HP, 1 ATK, 1 DEF. */
@@ -97,6 +105,37 @@ public class BotRunTest {
 
     private static double scoreOf(InventorySystem inv, Equipment item) throws Exception {
         return (Double) invokeDeclared(inv, "itemScore", item);
+    }
+
+
+    /** Applies ENEMY_HP_MULT / ENEMY_ATK_MULT to a spawned enemy. Inert when both are 1.0. */
+
+    /** Scales the player's baseArmor once per run; recalc propagates it to armor. */
+    /** APPLY TOTAL ARMOR v2: recalc, then multiply the whole armor value. Cannot compound. */
+    private static void applyPlayerArmorScale(Player p) {
+        if (PLAYER_ARMOR_MULT == 1.0) return;
+        try {
+            p.recalculateStatsFromEquipment();
+            int cur = ((Number) getField(p, "armor")).intValue();
+            setField(p, "armor", Math.max(0, (int) Math.round(cur * PLAYER_ARMOR_MULT)));
+            setField(p, "baseArmor", ((Number) getField(p, "baseArmor")).intValue());
+        } catch (Exception ex) {
+            System.out.println("ARMOR-SCALE-FAIL: " + ex);
+        }
+    }
+
+    private static Enemy applyEnemyScale(Enemy e) {
+        if (e == null) return null;
+        if (ENEMY_HP_MULT != 1.0) {
+            int hp = Math.max(1, (int) Math.round(e.getMaxHealth() * ENEMY_HP_MULT));
+            e.setMaxHealth(hp);
+            e.setCurrentHealth(hp);
+        }
+        if (ENEMY_ATK_MULT != 1.0) {
+            int atk = Math.max(1, (int) Math.round(e.getAttack() * ENEMY_ATK_MULT));
+            e.setAttack(atk);
+        }
+        return e;
     }
 
     private static Enemy makeRegular(Game g, DungeonLevel level, int floor) {
@@ -196,7 +235,7 @@ public class BotRunTest {
         int rewardErrors = 0;
         int totalSpent = 0;
         long start = System.currentTimeMillis();
-        System.out.println("BOT start runs=" + RUNS + " fightFraction=" + FIGHT_FRACTION
+        System.out.println("BOT start armorMult=" + PLAYER_ARMOR_MULT + " hpMult=" + ENEMY_HP_MULT + " atkMult=" + ENEMY_ATK_MULT + " runs=" + RUNS + " fightFraction=" + FIGHT_FRACTION
                 + " restHeal=" + REST_HEAL_PCT
                 + " expMult=" + EXP_MULTIPLIER
                 + " lootQ=" + LOOT_QUALITY_SHIFT
@@ -263,6 +302,8 @@ public class BotRunTest {
                 int fightIdx = 0;
                 for (Spawn s : spawns) {
                     fightIdx++;
+                    applyPlayerArmorScale(p);
+                    applyEnemyScale(s.enemy);
                     Battle b = new Battle(p, s.enemy, g.getDungeon());
                     int rounds = 0;
                     while (!b.isOver() && rounds < 2000) {
