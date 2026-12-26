@@ -34,6 +34,11 @@ public class BotRunTest {
     private static final double ENEMY_ATK_MULT = 1.0;
     /** Player DEF sensitivity: multiplies baseArmor once per run. 1.0 = inert baseline. */
     private static final double PLAYER_ARMOR_MULT = 1.0;
+    /** Arm knobs: ART_MULT 0 = no artifact, 1 = art1, 10 = art10 (x10 artifact bonuses).
+     *  STAT_MULT 1.0 = baseline; >1.0 multiplies finished ATK/DEF/maxHP after recalc (p25=1.25, p50=1.5). */
+    private static final double ART_MULT = 0.0;
+    private static final double STAT_MULT = 1.0;
+    private static Player statBoostFor = null;
     private static Player armorScaledFor = null;
 
 
@@ -121,6 +126,64 @@ public class BotRunTest {
             setField(p, "baseArmor", ((Number) getField(p, "baseArmor")).intValue());
         } catch (Exception ex) {
             System.out.println("ARMOR-SCALE-FAIL: " + ex);
+        }
+    }
+
+    /** Multiplies one numeric field by name, walking up to Character for attack/maxHealth. */
+    private static void scaleNumericField(Object o, String name, double mult) throws Exception {
+        Class<?> c = o.getClass();
+        java.lang.reflect.Field f = null;
+        while (c != null && f == null) {
+            try { f = c.getDeclaredField(name); } catch (NoSuchFieldException e) { c = c.getSuperclass(); }
+        }
+        if (f == null) throw new NoSuchFieldException(name);
+        f.setAccessible(true);
+        Class<?> t = f.getType();
+        if (t == int.class) f.setInt(o, Math.max(1, (int) Math.round(f.getInt(o) * mult)));
+        else if (t == float.class) f.setFloat(o, (float) (f.getFloat(o) * mult));
+        else if (t == double.class) f.setDouble(o, f.getDouble(o) * mult);
+    }
+
+    /** Mirrors the real unicorn-shard path: generateArtifact(1) -> auto-equip -> recalc. */
+    private static void grantStartArtifact(Player p) {
+        if (ART_MULT <= 0.0) return;
+        try {
+            Equipment art = Equipment.generateArtifact(1);
+            if (ART_MULT != 1.0) {
+                scaleNumericField(art, "attackBonus", ART_MULT);
+                scaleNumericField(art, "defenseBonus", ART_MULT);
+                scaleNumericField(art, "healthBonus", ART_MULT);
+                scaleNumericField(art, "critChance", ART_MULT);
+                scaleNumericField(art, "dodgeChance", ART_MULT);
+            }
+            InventorySystem inv = p.getInventory();
+            if (!(inv != null && inv.addEquipmentWithAutoEquip(art))) p.addPendingLoot(art);
+            p.recalculateStatsFromEquipment();
+        } catch (Exception ex) {
+            System.out.println("ARTIFACT-GRANT-FAIL: " + ex);
+        }
+    }
+
+    /** STAT_MULT on the finished build: recalc from base+gear, then multiply ATK / armor / maxHP.
+     *  Called before every battle so internal recalcs (level-up spend, merchant, forge, loot)
+     *  are re-covered and never compound. HP refilled to the boosted max once per run, then
+     *  carried through unchanged (no free heal). */
+    private static void applyStatBoost(Player p) {
+        if (STAT_MULT == 1.0) return;
+        try {
+            int hpBefore = p.getCurrentHealth();
+            p.recalculateStatsFromEquipment();
+            scaleNumericField(p, "attack", STAT_MULT);
+            scaleNumericField(p, "armor", STAT_MULT);
+            scaleNumericField(p, "maxHealth", STAT_MULT);
+            if (statBoostFor != p) {
+                statBoostFor = p;
+                setField(p, "currentHealth", p.getMaxHealth());
+            } else {
+                setField(p, "currentHealth", Math.min(hpBefore, p.getMaxHealth()));
+            }
+        } catch (Exception ex) {
+            System.out.println("STAT-BOOST-FAIL: " + ex);
         }
     }
 
@@ -243,9 +306,11 @@ public class BotRunTest {
                 + " merchant=" + USE_MERCHANT + " chests=" + USE_CHESTS + " forge=" + USE_FORGE + "(+" + FORGE_TARGET + "/item)"
                 + " spend=" + SPEND_HP + "hp/" + SPEND_ATK + "atk/" + SPEND_DEF + "def"
                 + " potionBelow=" + POTION_BELOW_PCT + "pct");
+        System.out.println("BOT arm artMult=" + ART_MULT + " statMult=" + STAT_MULT);
         for (int run = 1; run <= RUNS; run++) {
             Game g = new Game();
             Player p = g.getPlayer();
+            grantStartArtifact(p);
             DungeonManager dm = g.getDungeonManager();
             boolean alive = true;
             int deathFloor = 0;
@@ -302,6 +367,7 @@ public class BotRunTest {
                 int fightIdx = 0;
                 for (Spawn s : spawns) {
                     fightIdx++;
+                    applyStatBoost(p);
                     applyPlayerArmorScale(p);
                     applyEnemyScale(s.enemy);
                     Battle b = new Battle(p, s.enemy, g.getDungeon());
