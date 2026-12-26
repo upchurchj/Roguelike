@@ -64,3 +64,9 @@ xdump.sh
 *.patchbak*
 fix_*.py
 fix-*.sh
+
+# bot experiment scratch
+bot_arm_*.log
+fix_*.py
+trace_bot.py
+patch_*.py
