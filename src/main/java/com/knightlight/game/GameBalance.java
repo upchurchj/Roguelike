@@ -44,7 +44,7 @@ public final class GameBalance {
     public static final int MAX_DODGE_PERCENT = 60;
     public static final int MAX_CRIT_PERCENT = 60;
     /** Lifesteal heal per hit, as percent of the healer's max HP. */
-    public static final int LIFESTEAL_HEAL_CAP_PERCENT = 2;
+    public static final int LIFESTEAL_HEAL_CAP_PERCENT = 15;
 
     // ===== ENEMY SCALING =====
     // Sub-exponential curves: enemy HP grows like floor^1.8 while player gear grows
@@ -58,9 +58,9 @@ public final class GameBalance {
 
     // ===== STRUCTURAL-BALANCE KNOBS (defaults inert = legacy formulas) =====
     /** Multiplier on the quadratic attack term: 1.0 = current curve, 0.0 = flattened. */
-    public static final double ENEMY_ATTACK_QUAD_MULT = 0.0;
+    public static final double ENEMY_ATTACK_QUAD_MULT = -0.26;
     /** >0 switches damage to ratio mitigation attack*K/(K + defense*0.5); 0 = legacy flat subtraction. */
-    public static final double MITIGATION_K = 11.5;
+    public static final double MITIGATION_K = 0.0;
     /** itemScore defense weight (was fixed 1.5). */
     public static final double W_DEFENSE_SCORE = 1.5;
     public static final double ENEMY_DEFENSE_BASE = 1.0;

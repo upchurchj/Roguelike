@@ -70,3 +70,5 @@ bot_arm_*.log
 fix_*.py
 trace_bot.py
 patch_*.py
+*.bak
+*.patchbak

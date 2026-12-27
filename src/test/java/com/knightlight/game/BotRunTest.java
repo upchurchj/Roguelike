@@ -329,6 +329,9 @@ public class BotRunTest {
                 }
                 DungeonLevel level = dm.getOrCreateLevel(floor);
                 int startHpPct = (int) Math.round(100.0 * p.getCurrentHealth() / p.getMaxHealth());
+        { DungeonLevel __dl = DungeonLevel.builder(floor).build();
+          System.out.println("FLOORSTAT floor=" + floor + " lvl=" + p.getLevel() + " hp=" + p.getCurrentHealth() + " max=" + p.getMaxHealth() + " atk=" + p.getAttack() + " def=" + p.getArmor() + " dodge=" + p.getDodgeChance() + " ls=" + p.getLifeStealChance() + " crit=" + p.getCriticalChance() + " eAtk=" + __dl.getScaledEnemyAttack() + " eHp=" + __dl.getScaledEnemyHP() + " eDef=" + __dl.getScaledEnemyDefense() + " cnt=" + __dl.getScaledEnemyCount()); }
+
                 List<Spawn> spawns = new ArrayList<>();
 
                 int count = level.getScaledEnemyCount();
@@ -370,6 +373,8 @@ public class BotRunTest {
                     applyStatBoost(p);
                     applyPlayerArmorScale(p);
                     applyEnemyScale(s.enemy);
+                    int __hp0 = p.getCurrentHealth();
+                    int __heal = 0, __dmg = 0, __pots = 0;
                     Battle b = new Battle(p, s.enemy, g.getDungeon());
                     int rounds = 0;
                     while (!b.isOver() && rounds < 2000) {
@@ -378,15 +383,21 @@ public class BotRunTest {
                             boolean hasPotion = p.getInventory() != null
                                     && p.getInventory().getHealthPotions() > 0;
                             if (hasPotion && hp * 100 < p.getMaxHealth() * POTION_BELOW_PCT) {
-                                b.playerUsePotion();
+                                b.playerUsePotion(); __pots++;
                             } else {
                                 b.playerAttack();
                             }
                             rounds++;
+                            int dh = p.getCurrentHealth() - hp;
+                            if (dh > 0) __heal += dh; else __dmg -= dh;
                         } else if (b.getState() == Battle.State.ENEMY_TURN) {
+                            int hp = p.getCurrentHealth();
                             b.enemyTurn();
+                            int dh = p.getCurrentHealth() - hp;
+                            if (dh > 0) __heal += dh; else __dmg -= dh;
                         } else break;
                     }
+                    System.out.println("FIGHTSTAT floor=" + floor + " fight=" + fightIdx + " of=" + spawns.size() + " name=" + s.enemy.getName().replace(" ", "_") + " eAtk=" + s.enemy.getAttack() + " eHp=" + s.enemy.getMaxHealth() + " eDef=" + s.enemy.getArmor() + " rounds=" + rounds + " hp0=" + __hp0 + " hp1=" + p.getCurrentHealth() + " ls=" + p.getLifeStealChance() + " heal=" + __heal + " dmgTaken=" + __dmg + " pots=" + __pots + " win=" + (b.getState() == Battle.State.VICTORY));
                     if (b.getState() == Battle.State.VICTORY) {
                         kills++;
                         double xpBefore = totalXp(p);
@@ -445,7 +456,7 @@ public class BotRunTest {
                     + " spent=" + spentThisRun
                     + " kills=" + kills
                     + " fight=" + deathFight + "/" + deathFightOf
-                    + " startHP=" + deathStartHpPct + "pct"
+                    + " startHP=" + deathStartHpPct + "pct" + " killer=" + killer
                     + " died=" + killer);
             if (!runCleared) {
                 StringBuilder eqd = new StringBuilder();

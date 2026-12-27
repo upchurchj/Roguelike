@@ -750,10 +750,23 @@ public class Game {
                 Equipment loot = LootTable.getInstance().generateLoot(chestFloor, 0.5, player.getRarityDropBonus());
                 if (loot != null) {
                     InventorySystem inv = player.getInventory();
-                    if (inv != null && inv.addEquipmentWithAutoEquip(loot)) {
+                    boolean added = inv != null && inv.addEquipmentWithAutoEquip(loot);
+                    Equipment salvaged = (inv != null) ? inv.lastSalvaged : null;
+                    if (inv != null) inv.lastSalvaged = null;
+                    if (added) {
                         lastPickupMessage = "📦 Opened chest! Found " + loot.getName()
                                 + " (" + loot.getRarity() + ")";
+                        if (salvaged != null) {
+                            int v = salvageValue(salvaged, chestFloor);
+                            player.addGold(v);
+                            lastPickupMessage += " — salvaged " + salvaged.getName() + " for " + v + "g";
+                        }
                         player.recalculateStatsFromEquipment();
+                    } else if (salvaged != null) {
+                        int v = salvageValue(salvaged, chestFloor);
+                        player.addGold(v);
+                        lastPickupMessage = "📦 Opened chest! Backpack full — salvaged "
+                                + salvaged.getName() + " for " + v + "g";
                     } else {
                         player.addPendingLoot(loot);
                         lastPickupMessage = "📦 Opened chest! " + loot.getName()
@@ -839,5 +852,47 @@ public class Game {
 
         Log.d("Game", "Descended to floor " + mgr.getCurrentFloor());
         return true;
+    }
+
+    /**
+     * Fresh start on a previously reached floor (1..bestFloor).
+     * Mirrors descendStairs() but jumps to an arbitrary floor from the start menu.
+     */
+    public boolean jumpToFloor(int floor) {
+        if (player == null || dungeon == null || dungeonManager == null) return false;
+        int cap = Math.min(MetaProgression.getBestFloor(), GameBalance.MAX_DUNGEON_FLOOR);
+        if (floor < 1 || floor > cap) return false;
+        if (!dungeonManager.setCurrentFloor(floor)) return false;
+
+        dungeon.setCurrentFloor(floor);
+        dungeon.resetForFloor();
+
+        int[] spawn = dungeon.findSpawnPosition();
+        player.setX(spawn[0]);
+        player.setY(spawn[1]);
+
+        stairsX = -1;
+        stairsY = -1;
+        encounteredEnemy = null;
+        pendingAnnouncement = null;
+        titanDefeats = 0;
+
+        generateEnemiesForNewFloor();
+        generateStairs();
+
+        state = GameState.PLAYING;
+        Log.d("Game", "Jumped to floor " + floor + " (bestFloor=" + cap + ")");
+        return true;
+    }
+
+    /** Gold refunded when an item is salvaged: SALVAGE_RATE of its merchant price. */
+    public int salvageValue(Equipment item, int floor) {
+        if (item == null) return 0;
+        return Math.max(1, Math.round(merchantPrice(item, floor) * GameBalance.SALVAGE_RATE));
+    }
+
+    /** Clear a GAME OVER screen so the same Game instance can keep playing. */
+    public void revive() {
+        if (state != GameState.PLAYING) state = GameState.PLAYING;
     }
 }

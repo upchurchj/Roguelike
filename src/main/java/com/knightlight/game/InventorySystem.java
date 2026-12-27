@@ -32,6 +32,8 @@ public class InventorySystem implements Serializable {
     private List<Equipment> artifactPieces = new ArrayList<>();
     private int healthPotions;
     private int maxItemCapacity;
+    /** Item salvaged by the most recent add attempt (consumer credits the gold). Never saved. */
+    public transient Equipment lastSalvaged = null;
 
     public InventorySystem() {
         this.equipmentSlots = new HashMap<>();
@@ -77,6 +79,23 @@ public class InventorySystem implements Serializable {
 
     public boolean isFullFor(ItemType type) {
         return countByType(type) >= capFor(type);
+    }
+
+    /** Victory wipe: drops all worn and backpack gear, keeps artifacts (prism shards). */
+    public void clearNonArtifactGear() {
+        java.util.Iterator<java.util.Map.Entry<Integer, Equipment>> es =
+            equipmentSlots.entrySet().iterator();
+        while (es.hasNext()) {
+            Equipment e = es.next().getValue();
+            if (e == null || e.getType() != ItemType.ARTIFACT) es.remove();
+        }
+        java.util.Iterator<Equipment> bi = inventory.iterator();
+        while (bi.hasNext()) {
+            Equipment e = bi.next();
+            if (e == null || e.getType() != ItemType.ARTIFACT) bi.remove();
+        }
+        android.util.Log.d("InventorySystem", "♻️ Victory wipe: gear cleared, artifacts kept ("
+            + artifactPieces.size() + ")");
     }
 
     /**
@@ -151,6 +170,7 @@ public class InventorySystem implements Serializable {
      * the caller's pending-loot queue keeps it.
      */
     public boolean addEquipmentWithAutoEquip(Equipment item, boolean autoEquipBest) {
+        lastSalvaged = null;
         if (item == null) return false;
 
         if (isArtifact(item)) {
@@ -204,14 +224,17 @@ public class InventorySystem implements Serializable {
                 }
                 if (weakest >= 0 && itemScore(item) > weakestScore) {
                     Equipment junk = inventory.remove(weakest);
+                    lastSalvaged = junk;
                     inventory.add(item);
                     android.util.Log.d("InventorySystem", "\u267B AUTO-REPLACED weak "
                         + junk.getName() + " with " + item.getName());
                     return true;
                 }
             }
-            android.util.Log.w("InventorySystem", "⚠️ FULL - cannot add " + item.getName()
-                + ", queuing to pending loot");
+            // Backpack full for this type and the incoming item is not better than the
+            // weakest one: salvage it instead of queueing it forever.
+            lastSalvaged = item;
+            android.util.Log.w("InventorySystem", "♻️ FULL - salvaging " + item.getName());
             return false;
         }
 

@@ -223,7 +223,7 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
             gameView.invalidate();
         } catch (Exception e) {
             Log.e(TAG, "Error processing battle result", e);
-            Toast.makeText(this, "Error processing battle result", Toast.LENGTH_SHORT).show();
+            say("Error processing battle result");
         }
     }
 
@@ -241,11 +241,11 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
 
         if (killTrigger) {
             Log.d(TAG, "BOSS TRIGGER: " + totalEnemiesDefeated + " kills");
-            Toast.makeText(this, "WARNING: A POWERFUL BOSS AWAKENS!", Toast.LENGTH_LONG).show();
+            say("WARNING: A POWERFUL BOSS AWAKENS!");
             spawnBoss();
         } else if (goldTrigger) {
             Log.d(TAG, "BOSS TRIGGER: " + currentGold + " gold");
-            Toast.makeText(this, "WARNING: YOUR WEALTH HAS ATTRACTED ATTENTION!", Toast.LENGTH_LONG).show();
+            say("WARNING: YOUR WEALTH HAS ATTRACTED ATTENTION!");
             spawnBoss();
         }
     }
@@ -314,7 +314,7 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
         bossSpawned = true;
 
         Log.d(TAG, "BOSS SPAWNED at (" + bossX + "," + bossY + ") HP:" + bossMaxHealth);
-        Toast.makeText(this, "DRAGON BOSS HAS APPEARED!", Toast.LENGTH_LONG).show();
+        say("DRAGON BOSS HAS APPEARED!");
     }
 
     @Override
@@ -350,6 +350,7 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
                 saveGameManager.clearAutosave();
                 recreate();
             })
+            .setNeutralButton("Restart from floor", (d, w) -> promptRestartFromFloor())
             .setNegativeButton("Cancel", (d, w) -> d.dismiss())
             .show();
     }
@@ -360,16 +361,65 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
         runFinished = true;
         awardSparksOnce(state);
         if (state == Game.GameState.WON) {
-            Toast.makeText(this, "YOU DEFEATED THE DRAGON!", Toast.LENGTH_LONG).show();
+            wipeGearOnVictory();
+            say("YOU DEFEATED THE DRAGON!");
             saveGameManager.clearAutosave();
         } else if (state == Game.GameState.LOST) {
-            Toast.makeText(this, "You have been defeated...", Toast.LENGTH_SHORT).show();
+            say("You have been defeated...");
             saveGameManager.clearAutosave();
         }
         MetaShopDialog.show(this, lastSparksEarned, state);
+        // Offer the floor restart once the spark shop has been dismissed.
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (!isFinishing() && MetaProgression.getBestFloor() >= 1) promptRestartFromFloor();
+        }, 600L);
     }
 
     /** Credits Ember Sparks exactly once per run. */
+    /** Prompt: restart a fresh run from any floor up to the best ever reached. */
+    /** Victory: gear is wiped, prism shards (artifacts) survive. */
+    private void wipeGearOnVictory() {
+        if (game == null) return;
+        Player p = game.getPlayer();
+        if (p == null) return;
+        InventorySystem inv = p.getInventory();
+        if (inv != null) inv.clearNonArtifactGear();
+        p.recalculateStatsFromEquipment();
+    }
+
+    private void promptRestartFromFloor() {
+        int best = MetaProgression.getBestFloor();
+        if (game == null || best < 1) return;
+        String[] opts = new String[best];
+        for (int i = 1; i <= best; i++) opts[i - 1] = "Floor " + i;
+        new AlertDialog.Builder(this)
+                .setTitle("Start over from floor (best: " + best + ")")
+                .setItems(opts, (d, which) -> restartFromFloor(which + 1))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void restartFromFloor(int floor) {
+        if (game == null) return;
+        if (!game.jumpToFloor(floor)) { say("Can't start from floor " + floor); return; }
+        runFinished = false;
+        runSparksAwarded = false;
+        runKills = 0;
+        bossSpawned = false;
+        totalEnemiesDefeated = 0;
+        dungeon = game.getDungeon();
+        if (game.getPlayer() != null) {
+            game.getPlayer().recalculateStatsFromEquipment();
+            MetaProgression.applyToNewRun(this, game.getPlayer());
+        }
+        if (gameView != null) {
+            gameView.setGame(game);
+            gameView.invalidate();
+        }
+        say("Starting over on Floor " + floor);
+        performAutosave(false);
+    }
+
     private void awardSparksOnce(Game.GameState state) {
         if (runSparksAwarded) return;
         runSparksAwarded = true;
@@ -405,11 +455,11 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
             player.processPendingLoot();
             boolean usedPotion = player.usePotion();
             if (usedPotion) {
-                Toast.makeText(this, "Used potion! +25 HP", Toast.LENGTH_SHORT).show();
+                say("Used potion! +25 HP");
             } else if (player.getCurrentHealth() >= player.getMaxHealth()) {
-                Toast.makeText(this, "Already at full health!", Toast.LENGTH_SHORT).show();
+                say("Already at full health!");
             } else {
-                Toast.makeText(this, "No potions left!", Toast.LENGTH_SHORT).show();
+                say("No potions left!");
             }
             gameView.invalidate();
         }
@@ -435,7 +485,7 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
         int stairsY = game.getStairsY();
 
         if (currentTile != Dungeon.TILE_STAIRS || (px != stairsX || py != stairsY)) {
-            Toast.makeText(this, "You must stand ON the stairs to descend!", Toast.LENGTH_LONG).show();
+            say("You must stand ON the stairs to descend!");
             return;
         }
 
@@ -449,15 +499,15 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
                 return;
             }
             int newFloor = game.getDungeonManager().getCurrentFloor();
-            Toast.makeText(this, "Descending to Floor " + newFloor + "! Enemies respawning...", Toast.LENGTH_SHORT).show();
+            say("Descending to Floor " + newFloor + "! Enemies respawning...");
             String announce = game.consumeFloorAnnouncement();
             if (announce != null) {
-                Toast.makeText(this, announce, Toast.LENGTH_LONG).show();
+                say(announce);
             }
             performAutosave(false);
             gameView.invalidate();
         } else {
-            Toast.makeText(this, "Already at deepest floor (99)! 🏆", Toast.LENGTH_SHORT).show();
+            say("Already at deepest floor (99)! 🏆");
         }
     }
 
@@ -600,14 +650,14 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
     private void performAutosave(boolean showToast) {
         if (runFinished) return;
         if (game == null || saveGameManager == null) {
-            if (showToast) Toast.makeText(this, "Cannot save: Game not initialized", Toast.LENGTH_SHORT).show();
+            if (showToast) say("Cannot save: Game not initialized");
             return;
         }
 
         Player player = game.getPlayer();
         if (player == null) {
             Log.e(TAG, "Autosave skipped: player is null");
-            if (showToast) Toast.makeText(this, "Cannot save: player not ready", Toast.LENGTH_SHORT).show();
+            if (showToast) say("Cannot save: player not ready");
             return;
         }
         List<Enemy> enemies = game.getEnemies();
@@ -629,10 +679,10 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
         data.titanDefeats = (game != null) ? game.getTitanDefeats() : 0;
 
         if (saveGameManager.saveGame(data)) {
-            if (showToast) Toast.makeText(this, "Game saved successfully!", Toast.LENGTH_SHORT).show();
+            if (showToast) say("Game saved successfully!");
             Log.d(TAG, "Autosaved: floor=" + data.floorNumber + " enemies=" + enemies.size());
         } else {
-            if (showToast) Toast.makeText(this, "Failed to save game", Toast.LENGTH_SHORT).show();
+            if (showToast) say("Failed to save game");
             Log.e(TAG, "Autosave failed");
         }
     }
@@ -646,7 +696,7 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
             if (debugModeActive) {
                 preDebugCurrentHealth = player.getCurrentHealth();
                 applyDebugStats(player);
-                Toast.makeText(this, "DEBUG MODE: ATK=10000, HP=100000", Toast.LENGTH_LONG).show();
+                say("DEBUG MODE: ATK=10000, HP=100000");
             } else {
                 // Recompute from base stats + equipment rather than restoring a stale
                 // snapshot, so level-ups and gear changes made while debug was on survive.
@@ -655,7 +705,7 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
                     player.setCurrentHealth(Math.min(preDebugCurrentHealth, player.getMaxHealth()));
                 }
                 preDebugCurrentHealth = -1;
-                Toast.makeText(this, "DEBUG MODE DEACTIVATED", Toast.LENGTH_SHORT).show();
+                say("DEBUG MODE DEACTIVATED");
             }
         }
         gameView.invalidate();

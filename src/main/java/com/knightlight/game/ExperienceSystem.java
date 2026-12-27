@@ -5,7 +5,7 @@ import java.io.Serializable;
 
 /**
  * Experience and level thresholds. Owned by exactly one Player instance.
- * Threshold: 100 * 1.5^(level-1).
+ * Threshold: 30 * (level-1)^2  (quadratic; flat ~2.3 floors/level)
  */
 public class ExperienceSystem implements Serializable {
     private static final long serialVersionUID = 1L;
@@ -29,7 +29,7 @@ public class ExperienceSystem implements Serializable {
             Log.w(TAG, "Invalid level requested: " + level);
             return 0L;
         }
-        return Math.round(BASE_EXPERIENCE * Math.pow(EXP_MULTIPLIER, level - 1));
+        return Math.round(30.0 * (level - 1) * (level - 1));
     }
 
     /**

@@ -75,6 +75,9 @@ public final class MetaProgression {
         return true;
     }
 
+    /** Highest floor ever reached (persists across runs). */
+    public static synchronized int getBestFloor() { return bestFloor; }
+
     public static synchronized void noteRunEnded(int floor) {
         totalRuns++;
         if (floor > bestFloor) bestFloor = floor;
