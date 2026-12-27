@@ -59,6 +59,8 @@ hdr = ("fl  n   lvl   H    atk  def  eAtk  eDef  dFlt  dHyp   h     q   "
        "rhoF  rhoH  empD/rd  deaths haz%")
 print(hdr)
 print("-" * len(hdr))
+if K <= 0:
+    print("NOTE: MITIGATION_K=0 -> dHyp/rhoH are nan (hyperbolic model inactive); use dFlt/rhoF")
 
 out_rows = []
 prev_lvl = None
@@ -136,7 +138,7 @@ else:
     print("  none")
 
 print("\n== XP vs threshold ==")
-def T(L): return round(100.0 * 1.5 ** (L - 1))
+def T(L): return 30 * (L - 1) ** 2  # ExperienceSystem.calculateExperienceThreshold
 print(" lvl   XP to next")
 for L in range(10, 26):
     print("%4d %12d" % (L, T(L)))
