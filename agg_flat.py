@@ -38,7 +38,7 @@ with open(LOG, errors='replace') as fh:
                 fi[int(d['floor'])].append(d)
         elif 'BOT' in line:
             d = kv(line)
-            if str(d.get('died', '')).lower() in ('true', '1'):
+            if str(d.get('died', '')).lower() not in ('false', '0', '', 'none') and str(d.get('killer', '-')) not in ('-', '', 'None'):
                 f = d.get('floor')
                 if isinstance(f, (int, float)):
                     deaths[int(f)] += 1
