@@ -58,7 +58,7 @@ public final class GameBalance {
 
     // ===== STRUCTURAL-BALANCE KNOBS (defaults inert = legacy formulas) =====
     /** Multiplier on the quadratic attack term: 1.0 = current curve, 0.0 = flattened. */
-    public static final double ENEMY_ATTACK_QUAD_MULT = -0.35;
+    public static final double ENEMY_ATTACK_QUAD_MULT = -0.34;
     /** >0 switches damage to ratio mitigation attack*K/(K + defense*0.5); 0 = legacy flat subtraction. */
     public static final double MITIGATION_K = 0.0;
     /** itemScore defense weight (was fixed 1.5). */
