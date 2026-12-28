@@ -145,7 +145,7 @@ for L in range(10, 26):
 
 print("\n== Est XP income vs threshold per floor ==")
 print(" fl  lvl  thr(lvl+1)  fights/run  estXP/fl   fl-to-next-lvl")
-MEAN_XP = 22.2  # mean EnemyType xpReward over regulars; x1.25 level-1 scaling
+MEAN_XP = 22.2  # mean EnemyType xpReward over regulars (base); x1.00 (level-1) after e425105
 for r in out_rows:
     f = r['floor']
     if f < 5 or f > 60:
@@ -153,7 +153,7 @@ for r in out_rows:
     lvl = r['lvl']
     if lvl != lvl:
         continue
-    est = r['fights_per_run'] * (MEAN_XP * 1.25 + 10.0 * f)
+    est = r['fights_per_run'] * (MEAN_XP * 1.00 + 10.0 * f)
     nxt = T(int(round(lvl)) + 1)
     fpl = nxt / est if est > 0 else float('nan')
     print("%3d %5.1f %12d %10.2f %10.0f %12.1f"
