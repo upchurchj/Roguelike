@@ -89,10 +89,10 @@ public class Enemy extends Character implements Serializable {
         this.maxHealth = (int)(originalMaxHealth * multiplier);
         this.currentHealth = maxHealth;
         this.attack = (int)(originalAttack * multiplier);
-        this.armor = Math.max(0, (int)(originalArmor * (1.0 + (level * 0.05))));
+        this.armor = Math.max(0, (int)(originalArmor * (1.0 + ((level - 1) * 0.05))));
         
-        this.goldReward = (int)(originalGoldReward * (1.0 + (level * 0.2)));
-        this.experienceReward = (int)(originalExperienceReward * (1.0 + (level * 0.25)));
+        this.goldReward = (int)(originalGoldReward * (1.0 + ((level - 1) * 0.2)));
+        this.experienceReward = (int)(originalExperienceReward * (1.0 + ((level - 1) * 0.25)));
     }
 
     /**
