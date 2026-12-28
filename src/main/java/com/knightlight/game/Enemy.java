@@ -20,6 +20,9 @@ public class Enemy extends Character implements Serializable {
     // LEVELING SYSTEM
     private int level;
     private int originalMaxHealth;
+    private int originalArmor;
+    private int originalGoldReward;
+    private int originalExperienceReward;
     private int originalAttack;
 
     public Enemy(int x, int y, Dungeon dungeon, EnemyType type, String name) {
@@ -39,6 +42,9 @@ public class Enemy extends Character implements Serializable {
         // LEVELING INITIALIZATION
         this.level = 1;
         this.originalMaxHealth = type.getBaseHealth();
+        this.originalArmor = type.getBaseArmor();
+        this.originalGoldReward = this.goldReward;
+        this.originalExperienceReward = this.experienceReward;
         this.originalAttack = type.getBaseAttack();
         applyLevelScaling();
     }
@@ -61,6 +67,9 @@ public class Enemy extends Character implements Serializable {
         // BOSS LEVELING
         this.level = 1;
         this.originalMaxHealth = maxHealth;
+        this.originalArmor = this.armor;
+        this.originalGoldReward = this.goldReward;
+        this.originalExperienceReward = this.experienceReward;
         this.originalAttack = attack;
         applyLevelScaling();
     }
@@ -80,10 +89,10 @@ public class Enemy extends Character implements Serializable {
         this.maxHealth = (int)(originalMaxHealth * multiplier);
         this.currentHealth = maxHealth;
         this.attack = (int)(originalAttack * multiplier);
-        this.armor = Math.max(0, (int)(this.armor * (1.0 + (level * 0.05))));
+        this.armor = Math.max(0, (int)(originalArmor * (1.0 + (level * 0.05))));
         
-        this.goldReward = (int)(this.goldReward * (1.0 + (level * 0.2)));
-        this.experienceReward = (int)(this.experienceReward * (1.0 + (level * 0.25)));
+        this.goldReward = (int)(originalGoldReward * (1.0 + (level * 0.2)));
+        this.experienceReward = (int)(originalExperienceReward * (1.0 + (level * 0.25)));
     }
 
     /**
