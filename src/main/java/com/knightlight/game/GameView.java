@@ -928,7 +928,6 @@ public class GameView extends View {
         canvas.restoreToCount(save);
     }
 
-    /** Static vignette over the map viewport; skipped on the full-map screen. */
     /** Shows a transient message centred in the black gap just above the controls. */
     public void showMessage(CharSequence text) {
         if (text == null || text.length() == 0) return;

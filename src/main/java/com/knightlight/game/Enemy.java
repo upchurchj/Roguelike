@@ -86,8 +86,11 @@ public class Enemy extends Character implements Serializable {
     private void applyLevelScaling() {
         float multiplier = 1.0f + ((level - 1) * 0.15f);
         
-        this.maxHealth = (int)(originalMaxHealth * multiplier);
-        this.currentHealth = maxHealth;
+        int prevMaxHealth = this.maxHealth;
+                float hpRatio = (prevMaxHealth > 0) ? ((float) this.currentHealth / prevMaxHealth) : 1f;
+                this.maxHealth = (int)(originalMaxHealth * multiplier);
+                if (this.maxHealth < 1) this.maxHealth = 1;
+                this.currentHealth = (hpRatio <= 0f) ? 0 : Math.max(1, Math.round(this.maxHealth * hpRatio));
         this.attack = (int)(originalAttack * multiplier);
         this.armor = Math.max(0, (int)(originalArmor * (1.0 + ((level - 1) * 0.05))));
         

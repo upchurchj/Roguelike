@@ -37,6 +37,13 @@ public class Player extends Character implements Serializable {
     private int baseCritChance;
     private boolean hasBaseStatsStored = false;
 
+    // Meta start bonuses currently folded into the base stats above. Serialized,
+    // so a restored player re-applying the same bonuses is a no-op instead of a
+    // second stack (MainActivity.restartFromFloor re-runs applyToNewRun).
+    private int appliedStartAttack = 0;
+    private int appliedStartMaxHealth = 0;
+    private int appliedStartArmor = 0;
+
     // Level-up allocation state (defaults to 0 in saves made before it existed)
     private int levelUpPoints = 0;
     private int skillBerserker = 0;
@@ -358,7 +365,13 @@ public class Player extends Character implements Serializable {
      * recalculateStatsFromEquipment() keeps them across battles and saves.
      */
     public void applyStartBonuses(int bonusAttack, int bonusMaxHealth, int bonusArmor) {
-        if (bonusAttack <= 0 && bonusMaxHealth <= 0 && bonusArmor <= 0) return;
+        int atk = Math.max(0, bonusAttack);
+        int hp  = Math.max(0, bonusMaxHealth);
+        int arm = Math.max(0, bonusArmor);
+        int dAtk = atk - appliedStartAttack;
+        int dHp  = hp  - appliedStartMaxHealth;
+        int dArm = arm - appliedStartArmor;
+        if (dAtk == 0 && dHp == 0 && dArm == 0) return;
         if (!hasBaseStatsStored) {
             baseAttack = this.attack;
             baseArmor = this.armor;
@@ -367,9 +380,12 @@ public class Player extends Character implements Serializable {
             baseCritChance = this.criticalChance;
             hasBaseStatsStored = true;
         }
-        baseAttack += Math.max(0, bonusAttack);
-        baseMaxHealth += Math.max(0, bonusMaxHealth);
-        baseArmor += Math.max(0, bonusArmor);
+        baseAttack    = Math.max(1, baseAttack + dAtk);
+        baseMaxHealth = Math.max(1, baseMaxHealth + dHp);
+        baseArmor     = Math.max(0, baseArmor + dArm);
+        appliedStartAttack    = atk;
+        appliedStartMaxHealth = hp;
+        appliedStartArmor     = arm;
         recalculateStatsFromEquipment();
         this.currentHealth = this.maxHealth;
     }
