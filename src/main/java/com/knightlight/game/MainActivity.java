@@ -368,11 +368,9 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
             say("You have been defeated...");
             saveGameManager.clearAutosave();
         }
-        MetaShopDialog.show(this, lastSparksEarned, state);
-        // Offer the floor restart once the spark shop has been dismissed.
-        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+        MetaShopDialog.show(this, lastSparksEarned, state, () -> {
             if (!isFinishing() && MetaProgression.getBestFloor() >= 1) promptRestartFromFloor();
-        }, 600L);
+        });
     }
 
     /** Credits Ember Sparks exactly once per run. */

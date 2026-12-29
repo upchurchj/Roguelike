@@ -15,11 +15,21 @@ public final class MetaShopDialog {
     private MetaShopDialog() { }
 
     public static void show(final Activity activity, final int earnedThisRun, final Game.GameState state) {
-        if (activity == null || activity.isFinishing()) return;
-        open(activity, earnedThisRun, state);
+        show(activity, earnedThisRun, state, null);
     }
 
-    private static void open(final Activity activity, final int earned, final Game.GameState state) {
+    /**
+     * @param onDismiss nullable; runs once when the shop is closed for good.
+     *                  It does NOT fire for the internal reopen after a purchase.
+     */
+    public static void show(final Activity activity, final int earnedThisRun,
+                            final Game.GameState state, final Runnable onDismiss) {
+        if (activity == null || activity.isFinishing()) return;
+        open(activity, earnedThisRun, state, onDismiss);
+    }
+
+    private static void open(final Activity activity, final int earned,
+                             final Game.GameState state, final Runnable onDismiss) {
         final MetaUpgrade[] all = MetaUpgrade.values();
         String[] labels = new String[all.length];
         for (int i = 0; i < all.length; i++) {
@@ -40,7 +50,8 @@ public final class MetaShopDialog {
                 + (earned > 0 ? "  (+" + earned + " this run)" : "")
                 + "\nPrism Shards: " + MetaProgression.getPrismShardCount() + "/3"
                 + "  Keys: " + MetaProgression.getPrismKeyCount();
-        new AlertDialog.Builder(activity)
+        final boolean[] reopening = {false};
+        AlertDialog dialog = new AlertDialog.Builder(activity)
                 .setTitle(title)
                 .setItems(labels, (d, which) -> {
                     MetaUpgrade u = all[which];
@@ -55,10 +66,15 @@ public final class MetaShopDialog {
                         msg = "Need " + cost + " sparks (have " + MetaProgression.getSparks() + ")";
                     }
                     Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show();
+                    reopening[0] = true;   // reopened right below; not a final close
                     d.dismiss();
-                    if (!activity.isFinishing()) open(activity, earned, state);
+                    if (!activity.isFinishing()) open(activity, earned, state, onDismiss);
                 })
                 .setPositiveButton("Done", null)
-                .show();
+                .create();
+        dialog.setOnDismissListener(d -> {
+            if (!reopening[0] && onDismiss != null) onDismiss.run();
+        });
+        dialog.show();
     }
 }
