@@ -23,8 +23,8 @@ import java.util.List;
  *
  * The production MAC key lives in AndroidKeyStore, which is absent on the JVM,
  * so the signed path runs through SaveGameManager.setMacSignerForTests with a
- * fixed HmacSHA256 key. Everything else (container parsing, allowlist, legacy
- * migration, atomic replace) is exercised as-is.
+ * fixed HmacSHA256 key. Everything else (container parsing, allowlist,
+ * atomic replace) is exercised as-is.
  */
 public class SaveGameManagerTest {
 
@@ -225,48 +225,38 @@ public class SaveGameManagerTest {
         assertNull("payload must be SaveGameData", mgr.loadLatestGame());
     }
 
-    // ---------------- legacy migration ----------------
+    // ---------------- unsigned / pre-HMAC saves are rejected ----------------
 
-    @Test public void legacySaveIsAcceptedOnceAndUpgraded() throws Exception {
-        SaveGameData original = sampleData();
-        byte[] raw = serialize(original);
-        writeSave(raw);
-        File sidecar = new File(saveFile.getPath() + ".sha256");
-        Files.write(sidecar.toPath(), (sha256Hex(raw) + "\n").getBytes(StandardCharsets.US_ASCII));
-
-        SaveGameData back = mgr.loadLatestGame();
-        assertNotNull("valid legacy save must load", back);
-        assertEquals(12, back.floorNumber);
-
-        assertFalse("sidecar must be deleted after successful upgrade", sidecar.exists());
-        byte[] upgraded = readSave(saveFile);
-        assertEquals("file must now be in signed format",
-                MAGIC, ((upgraded[0] & 0xFF) << 24) | ((upgraded[1] & 0xFF) << 16)
-                        | ((upgraded[2] & 0xFF) << 8) | (upgraded[3] & 0xFF));
-
-        SaveGameData again = mgr.loadLatestGame();
-        assertNotNull("upgraded save must load through the signed path", again);
-        assertEquals(12, again.floorNumber);
-    }
-
-    @Test public void legacyWithoutSidecarIsRejected() throws Exception {
+    @Test public void unsignedSaveIsRejected() throws Exception {
         writeSave(serialize(sampleData()));
-        assertNull("fail closed when sidecar missing", mgr.loadLatestGame());
+        assertNull("unsigned (pre-HMAC) save must be rejected", mgr.loadLatestGame());
         assertTrue("file must be left alone", saveFile.exists());
     }
 
-    @Test public void legacyWithWrongChecksumIsRejected() throws Exception {
+    @Test public void unsignedSaveWithForgedSidecarIsRejected() throws Exception {
         byte[] raw = serialize(sampleData());
         writeSave(raw);
         File sidecar = new File(saveFile.getPath() + ".sha256");
-        Files.write(sidecar.toPath(),
-                (sha256Hex("something else".getBytes(StandardCharsets.US_ASCII)) + "\n")
-                        .getBytes(StandardCharsets.US_ASCII));
-        assertNull("checksum mismatch must be rejected", mgr.loadLatestGame());
-        assertTrue("sidecar must survive a failed verification", sidecar.exists());
+        Files.write(sidecar.toPath(), (sha256Hex(raw) + "\n").getBytes(StandardCharsets.US_ASCII));
+        assertNull("a self-computed SHA-256 sidecar must not authenticate a save", mgr.loadLatestGame());
     }
 
+    @Test public void wrongMagicIsRejectedNotRoutedToLegacy() throws Exception {
+        byte[] payload = serialize(sampleData());
+        byte[] c = container(payload, 1, testMac(payload));
+        c[0] ^= 0xFF;
+        writeSave(c);
+        assertNull("bad magic must be rejected outright", mgr.loadLatestGame());
+    }
+
+
     // ---------------- clearAutosave ----------------
+
+    @Test public void unlistedJavaUtilClassIsRejected() throws Exception {
+        byte[] payload = serialize(new java.util.PriorityQueue<String>());
+        writeSave(container(payload, 1, testMac(payload)));
+        assertNull("PriorityQueue must be rejected by the allowlist", mgr.loadLatestGame());
+    }
 
     @Test public void clearAutosaveRemovesAllThreeFiles() throws Exception {
         assertTrue(mgr.saveGame(sampleData()));

@@ -25,3 +25,10 @@
 -keep class * implements android.os.Parcelable { *; }
 -keep class * implements java.io.Serializable { *; }
 -dontwarn java.awt.Color
+
+# Strip verbose/debug/info logging from release builds (w/e kept).
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}

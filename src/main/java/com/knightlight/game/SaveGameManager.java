@@ -7,7 +7,6 @@ import android.util.Log;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
-import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -15,7 +14,6 @@ import java.io.DataOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
-import java.io.FileReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InvalidClassException;
@@ -35,7 +33,7 @@ import javax.crypto.Mac;
 import javax.crypto.SecretKey;
 
 /**
- * Batch 4: single-slot binary autosave with HMAC-SHA256 integrity.
+ * Single-slot binary autosave with HMAC-SHA256 integrity.
  *
  * Container layout (big-endian):
  *   int      MAGIC           0x4B4C5332  ("KLS2")
@@ -48,10 +46,10 @@ import javax.crypto.SecretKey;
  * exportable. Verification fails closed: a missing file, wrong magic, wrong
  * version, length mismatch or tag mismatch all return null.
  *
- * Legacy migration: a pre-HMAC save (raw Java serialization + plain SHA-256
- * sidecar) is accepted ONCE if its sidecar verifies, then immediately
- * rewritten in the signed format and the sidecar deleted. After that the
- * legacy file no longer exists and can never be replayed.
+ * The pre-HMAC format (raw Java serialization + plain SHA-256 sidecar) is no
+ * longer accepted: the sidecar is unkeyed, so anyone able to write the save
+ * could forge it and the loader would re-sign attacker-chosen data with the
+ * Keystore key. Any file that is not a KLS2 container is rejected.
  *
  * Atomic replace: temp file in the same directory, fsync, then ATOMIC_MOVE.
  */
@@ -73,8 +71,7 @@ public class SaveGameManager {
     private static final int MAX_FILE_BYTES = MAX_PAYLOAD_BYTES + 64;
 
     private static final String[] ALLOWED_PACKAGE_PREFIXES = {
-            "com.knightlight.game.",
-            "java.util."
+            "com.knightlight.game."
     };
     private static final String[] ALLOWED_JAVA_LANG = {
             "java.lang.String",
@@ -88,6 +85,12 @@ public class SaveGameManager {
             "java.lang.Boolean",
             "java.lang.Character",
             "java.lang.Enum"
+    };
+
+    /** Explicit java.util classes that appear in the serialized save graph. */
+    private static final String[] ALLOWED_JAVA_UTIL = {
+            "java.util.ArrayList",
+            "java.util.HashMap"
     };
 
     private final File saveDir;
@@ -156,6 +159,9 @@ public class SaveGameManager {
 
     /** Test hook: install a fixed-key signer; pass null to restore the keystore one. */
     static void setMacSignerForTests(MacSigner s) {
+        if (!DebugConfig.DEBUG_MODE) {
+            throw new IllegalStateException("MAC signer hook is debug-only");
+        }
         signer = (s != null) ? s : SaveGameManager::keystoreMac;
     }
 
@@ -238,11 +244,7 @@ public class SaveGameManager {
 
     /**
      * Loads the autosave. Returns null on any problem (absent, truncated,
-     * bad HMAC, disallowed class, corrupt stream).
-     *
-     * If the file is in the legacy unsigned format it is accepted once
-     * (sidecar must verify), rewritten in the signed format, and the sidecar
-     * removed.
+     * bad magic or version, bad HMAC, disallowed class, corrupt stream).
      */
     public SaveGameData loadLatestGame() {
         if (!saveFile.exists()) {
@@ -258,7 +260,8 @@ public class SaveGameManager {
             int magic = ((fileBytes[0] & 0xFF) << 24) | ((fileBytes[1] & 0xFF) << 16)
                     | ((fileBytes[2] & 0xFF) << 8) | (fileBytes[3] & 0xFF);
             if (magic != MAGIC) {
-                return loadLegacy(fileBytes);
+                Log.w(TAG, "Autosave rejected: not a KLS2 container");
+                return null;
             }
             return loadSigned(fileBytes);
         } catch (Exception e) {
@@ -300,60 +303,6 @@ public class SaveGameManager {
                     + " hasMap=" + (data.dungeonMap != null));
         }
         return data;
-    }
-
-    /**
-     * Legacy format: raw Java serialization, plain SHA-256 sidecar next to it.
-     * Accepted exactly once, then upgraded in place.
-     */
-    private SaveGameData loadLegacy(byte[] fileBytes) {
-        File hashFile = new File(saveFile.getPath() + LEGACY_CHECKSUM_EXT);
-        if (!hashFile.exists()) {
-            Log.w(TAG, "Legacy save has no checksum sidecar — rejected (fail closed)");
-            return null;
-        }
-        if (!verifyLegacySha256(hashFile, fileBytes)) {
-            Log.w(TAG, "Legacy save checksum mismatch — rejected");
-            return null;
-        }
-        SaveGameData data = deserializeAllowlisted(fileBytes);
-        if (data == null) {
-            return null;
-        }
-
-        // Upgrade to the signed format so it can only be accepted once.
-        boolean upgraded = saveGame(data);
-        if (upgraded) {
-            if (hashFile.exists() && !hashFile.delete()) {
-                Log.w(TAG, "Legacy sidecar could not be deleted");
-            }
-            Log.i(TAG, "Legacy save verified and upgraded to signed format");
-        } else {
-            Log.w(TAG, "Legacy save verified but upgrade write failed; "
-                    + "it will be offered again next load");
-        }
-        return data;
-    }
-
-    private static boolean verifyLegacySha256(File hashFile, byte[] data) {
-        try (BufferedReader reader = new BufferedReader(new FileReader(hashFile))) {
-            String expected = reader.readLine();
-            if (expected == null) return false;
-            String trimmed = expected.trim();
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] digest = md.digest(data);
-            StringBuilder sb = new StringBuilder(digest.length * 2);
-            for (byte b : digest) {
-                sb.append(String.format("%02x", b));
-            }
-            String actual = sb.toString();
-            return MessageDigest.isEqual(
-                    trimmed.getBytes(java.nio.charset.StandardCharsets.US_ASCII),
-                    actual.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-        } catch (Exception e) {
-            Log.e(TAG, "Legacy checksum verification failed: " + e.getMessage());
-            return false;
-        }
     }
 
     private static SaveGameData deserializeAllowlisted(byte[] payload) {
@@ -454,6 +403,9 @@ public class SaveGameManager {
                 if (name.startsWith(prefix)) return true;
             }
             for (String allowed : ALLOWED_JAVA_LANG) {
+                if (name.equals(allowed)) return true;
+            }
+            for (String allowed : ALLOWED_JAVA_UTIL) {
                 if (name.equals(allowed)) return true;
             }
             return false;
