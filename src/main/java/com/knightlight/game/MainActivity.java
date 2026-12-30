@@ -103,6 +103,10 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
         if (gameView != null) gameView.showMessage(msg);
     }
 
+    private void say(CharSequence msg, int kind) {
+        if (gameView != null) gameView.showMessage(msg, kind);
+    }
+
     private void restoreGameStateIfAvailable() {
         SaveGameManager.SaveGameData saveData = saveGameManager.loadLatestGame();
         if (saveData == null) {
@@ -158,6 +162,7 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
             boolean battleWon = data.getBooleanExtra("battleWon", false);
             Serializable playerExtra = IntentCompat.getSerializableExtra(data, "updatedPlayer", Serializable.class);
             String defeatedEnemyId = data.getStringExtra("enemyId");
+            String lootMsg = data.getStringExtra("lootMessage");
 
             if (!(playerExtra instanceof Player)) {
                 Log.w(TAG, "updatedPlayer is not a valid Player");
@@ -191,6 +196,7 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
                             GameBalance.LEVEL_UP_POINTS_PER_LEVEL * levelsGained);
                     LevelUpDialog.show(this, lvlPlayer, () -> {
                         gameView.invalidate();
+                        if (lootMsg != null && !lootMsg.isEmpty()) say(lootMsg, GameView.MSG_LOOT);
                         performAutosave(false);
                     });
                 }
@@ -221,6 +227,9 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
             }
 
             gameView.invalidate();
+
+
+            if (lootMsg != null && !lootMsg.isEmpty()) say(lootMsg, GameView.MSG_LOOT);
         } catch (Exception e) {
             Log.e(TAG, "Error processing battle result", e);
             say("Error processing battle result");
@@ -465,32 +474,30 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
 
     @Override
     public void onStairsRequested() {
-        if (game == null) {
-            Toast.makeText(this, "Game not initialized", Toast.LENGTH_SHORT).show();
-            return;
-        }
-
+        if (game == null) { say("Game not initialized"); return; }
         Player player = game.getPlayer();
-        if (player == null) {
-            Toast.makeText(this, "Player not found", Toast.LENGTH_SHORT).show();
-            return;
-        }
+        if (player == null) { say("Player not found"); return; }
+        Dungeon dungeon = game.getDungeon();
+        if (dungeon == null) { say("Dungeon not loaded"); return; }
 
-        int px = player.getX();
-        int py = player.getY();
-        char currentTile = game.getDungeon().getTile(px, py);
         int stairsX = game.getStairsX();
         int stairsY = game.getStairsY();
-
-        if (currentTile != Dungeon.TILE_STAIRS || (px != stairsX || py != stairsY)) {
-            say("You must stand ON the stairs to descend!");
+        if (stairsX < 0 || stairsY < 0 || !gameView.isExploredTile(stairsX, stairsY)) {
+            say("You haven't found the stairs on this floor yet!");
             return;
         }
 
-        bossSpawned = false;
-        totalEnemiesDefeated = 0;
+        int cur = (game.getDungeonManager() != null)
+                ? game.getDungeonManager().getCurrentFloor() : 1;
+        if (cur >= GameBalance.MAX_DUNGEON_FLOOR) {
+            say("Already at the deepest floor (99)! \uD83C\uDFC6");
+            return;
+        }
 
-        if (game.descendStairs()) {
+        if (game.descendStairs(false)) {
+            // Counters reset only after a successful descent.
+            bossSpawned = false;
+            totalEnemiesDefeated = 0;
             if (game.getState() != Game.GameState.PLAYING) {
                 onGameOver(game.getState());
                 gameView.invalidate();
@@ -499,13 +506,11 @@ public class MainActivity extends AppCompatActivity implements GameView.GameList
             int newFloor = game.getDungeonManager().getCurrentFloor();
             say("Descending to Floor " + newFloor + "! Enemies respawning...");
             String announce = game.consumeFloorAnnouncement();
-            if (announce != null) {
-                say(announce);
-            }
+            if (announce != null) say(announce);
             performAutosave(false);
             gameView.invalidate();
         } else {
-            say("Already at deepest floor (99)! 🏆");
+            say("Couldn't descend the stairs \u2014 try again.");
         }
     }
 

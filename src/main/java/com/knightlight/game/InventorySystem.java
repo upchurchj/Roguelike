@@ -320,6 +320,11 @@ public class InventorySystem implements Serializable {
         return true;
     }
 
+    /** Number of prism-shard artifacts currently equipped (0..3). */
+    public int getArtifactCount() {
+        return artifactPieces == null ? 0 : artifactPieces.size();
+    }
+
     public Equipment getEquipped(ItemType type) {
         if (type == null) return null;
         if (type == ItemType.ARTIFACT) {

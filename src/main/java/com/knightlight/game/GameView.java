@@ -19,7 +19,6 @@ import android.os.Looper;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
 import android.view.View;
-import android.widget.Toast;
 
 import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.AppCompatActivity;
@@ -136,8 +135,8 @@ public class GameView extends View {
     private final boolean[] slotPressed = new boolean[11];
     private Rect btnDebugMode = new Rect();
     private boolean debugModeActive = false;
-        private Paint newPaint;
-        private Paint newPressedPaint;
+    private Paint newPaint, newPressedPaint;
+    private Paint artifactPipOnPaint, artifactPipOffPaint, artifactDimPaint;
 
     // ---- system-bar insets + usable-area metrics ----
     private int insetLeft, insetTop, insetRight, insetBottom;
@@ -349,6 +348,11 @@ public class GameView extends View {
         emptySlotPaint = fill(Color.parseColor("#1A1A1A"));
         hudPanelPaint = fill(0xAA0A0A14);
 
+        artifactPipOnPaint  = fill(0xFFFFE066);
+        artifactPipOffPaint = fill(0xFF2A2A3A);
+        artifactDimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        artifactDimPaint.setAlpha(0x66);
+
         borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         borderPaint.setStyle(Paint.Style.STROKE);
         borderPaint.setStrokeWidth(dp(1.5f));
@@ -546,6 +550,11 @@ public class GameView extends View {
     private boolean isExplored(int x, int y) {
         return explored != null && y >= 0 && y < explored.length && x >= 0 && x < explored[0].length
                 && explored[y][x];
+    }
+
+    /** True once the player has seen this tile (current sight or remembered fog). */
+    public boolean isExploredTile(int x, int y) {
+        return isExplored(x, y);
     }
 
     private void markFogDirty() { fogDirty = true; }
@@ -852,11 +861,12 @@ public class GameView extends View {
             actionRects[4].set(rx0 + btnW + gap, row2, rx0 + 2 * btnW + gap, row2 + btnH);
             actionRects[5].set(rx0 + 2 * (btnW + gap), row2, rx0 + 3 * btnW + 2 * gap, row2 + btnH);
 
-            // ---- equipment slots: 6 columns x 2 rows, right-aligned
+            // ---- equipment: 5 columns x 2 rows of normal slots + 2x2 artifact block, right-aligned
             int slotTop = row2 + btnH + gap;
             int slotAvail = bottom - slotTop;
-            int cols = 6;
-            int slot = (rw - (cols - 1) * gap) / cols;
+            final int cols = 5;                 // normal slots per row
+            final int totalCols = cols + 2;     // + 2-wide artifact block
+            int slot = (rw - (totalCols - 1) * gap) / totalCols;
             int maxSlot = Math.round(dp(34));
             if (slot > maxSlot) slot = maxSlot;
             if (slotAvail > 0) {
@@ -864,14 +874,18 @@ public class GameView extends View {
                 if (slot > fit) slot = fit;
             }
             if (slot < 1) slot = 1;
-            int gridW = cols * slot + (cols - 1) * gap;
+            int gridW = totalCols * slot + (totalCols - 1) * gap;
             int gx0 = rx1 - gridW;
-            for (int i = 0; i < 11; i++) {
+            for (int i = 0; i < 10; i++) {
                 int col = i % cols, row = i / cols;
                 int sx = gx0 + col * (slot + gap);
                 int sy = slotTop + row * (slot + gap);
                 equipmentSlots[i].set(sx, sy, sx + slot, sy + slot);
             }
+            // artifact block: 2x2, spans both rows at the right edge
+            int ax = gx0 + cols * (slot + gap);
+            int asz = slot * 2 + gap;
+            equipmentSlots[10].set(ax, slotTop, ax + asz, slotTop + asz);
         }
 
         // ---- debug button: top-right of the game area, below the HUD strip
@@ -928,40 +942,170 @@ public class GameView extends View {
         canvas.restoreToCount(save);
     }
 
+    // ---- message history: live tray + full log ----
+    public static final int MSG_INFO = 0, MSG_LOOT = 1, MSG_WARN = 2, MSG_SYSTEM = 3;
+    private static final int MSG_LOG_MAX = 40;
+    private static final int MSG_TRAY_MAX = 3;
+
+    private static final class MsgEntry {
+        final String text;
+        final int kind;
+        final int floor;
+        long until;
+        int repeat = 1;
+        MsgEntry(String text, int kind, int floor, long until) {
+            this.text = text; this.kind = kind; this.floor = floor; this.until = until;
+        }
+    }
+
+    private final java.util.ArrayDeque<MsgEntry> messageLog =
+            new java.util.ArrayDeque<MsgEntry>();
+
     /** Shows a transient message centred in the black gap just above the controls. */
-    public void showMessage(CharSequence text) {
+    public void showMessage(CharSequence text) { showMessage(text, MSG_INFO); }
+
+    /** kind: MSG_INFO / MSG_LOOT / MSG_WARN / MSG_SYSTEM. */
+    public void showMessage(CharSequence text, int kind) {
         if (text == null || text.length() == 0) return;
+        String s = text.toString().trim();
+        if (s.isEmpty()) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        long dur = messageDurationFor(s);
+        int floor = 0;
+        if (game != null && game.getDungeonManager() != null) {
+            try { floor = game.getDungeonManager().getCurrentFloor(); }
+            catch (Exception ignored) { }
+        }
+        MsgEntry newest = messageLog.peekFirst();
+        if (newest != null && newest.until >= now
+                && newest.text.equals(s) && newest.kind == kind) {
+            newest.repeat++;
+            newest.until = now + dur;
+        } else {
+            messageLog.addFirst(new MsgEntry(s, kind, floor, now + dur));
+            while (messageLog.size() > MSG_LOG_MAX) messageLog.removeLast();
+        }
         messageText = text;
-        messageUntil = android.os.SystemClock.uptimeMillis() + MESSAGE_DURATION_MS;
+        messageUntil = now + dur;
         if (handler != null) {
             handler.removeCallbacks(messageClear);
-            handler.postDelayed(messageClear, MESSAGE_DURATION_MS);
+            handler.postDelayed(messageClear, dur);
         }
         invalidate();
     }
 
-    private void drawMessage(Canvas canvas, int w) {
-        if (messageText == null || w <= 0) return;
-        if (android.os.SystemClock.uptimeMillis() > messageUntil) {
-            messageText = null;
-            return;
+    private static long messageDurationFor(String s) {
+        long d = 1600L + 45L * s.length();
+        return Math.max(2500L, Math.min(6000L, d));
+    }
+
+    private static int messageColor(int kind) {
+        switch (kind) {
+            case MSG_LOOT: return 0xFFFFE066;
+            case MSG_WARN: return 0xFFFF7070;
+            case MSG_SYSTEM: return 0xFFBFBFD8;
+            default: return 0xFFFFFFFF;
         }
+    }
+
+    /** Newest-first live entries, up to MSG_TRAY_MAX. Returns how many were collected. */
+    private int collectTray(MsgEntry[] out, long now) {
+        int n = 0;
+        for (MsgEntry e : messageLog) {
+            if (e.until < now) continue;
+            out[n++] = e;
+            if (n == MSG_TRAY_MAX) break;
+        }
+        return n;
+    }
+
+    private boolean isMessageTrayTap(float x, float y) {
+        if (messageLog.isEmpty()) return false;
+        if (gameAreaHeight <= statusHeight + Math.round(dp(56))) return false;
+        MsgEntry[] tmp = new MsgEntry[MSG_TRAY_MAX];
+        int n = collectTray(tmp, android.os.SystemClock.uptimeMillis());
+        if (n == 0) return false;
+        float cy = gameAreaHeight - dp(28);
+        float top = cy - (n - 1) * dp(22) - dp(18);
+        float bottom = cy + dp(8);
+        return y >= top && y <= bottom;
+    }
+
+    /** Full scrollback for this run: tap the message tray to open it. */
+    private void showMessageLogDialog() {
+        if (messageLog.isEmpty()) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        StringBuilder sb = new StringBuilder();
+        int prevFloor = -1;
+        java.util.Iterator<MsgEntry> it = messageLog.descendingIterator();
+        while (it.hasNext()) {
+            MsgEntry e = it.next();
+            if (e.floor > 0 && e.floor != prevFloor) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append("\u2014 Floor ").append(e.floor).append(" \u2014\n");
+                prevFloor = e.floor;
+            }
+            sb.append(e.text);
+            if (e.repeat > 1) sb.append("  \u00D7").append(e.repeat);
+            if (e.until < now) sb.append("   (earlier)");
+            sb.append('\n');
+        }
+        final android.widget.TextView tv = new android.widget.TextView(getContext());
+        tv.setText(sb.toString().trim());
+        tv.setPadding(48, 32, 48, 32);
+        tv.setTextSize(13f);
+        final android.widget.ScrollView sv = new android.widget.ScrollView(getContext());
+        sv.addView(tv);
+        new androidx.appcompat.app.AlertDialog.Builder(getContext())
+                .setTitle("Message log")
+                .setView(sv)
+                .setPositiveButton("Close", null)
+                .show();
+        sv.post(new Runnable() {
+            @Override public void run() { sv.fullScroll(android.view.View.FOCUS_DOWN); }
+        });
+    }
+
+    private void drawMessage(Canvas canvas, int w) {
+        if (w <= 0 || messageLog.isEmpty()) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        MsgEntry[] tray = new MsgEntry[MSG_TRAY_MAX];
+        int n = collectTray(tray, now);
+        if (n == 0) return;
         if (gameAreaHeight <= statusHeight + Math.round(dp(56))) return;
         if (msgPaint == null) {
             msgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            msgPaint.setColor(Color.WHITE);
-            msgPaint.setTextSize(dp(15));
             msgPaint.setTextAlign(Paint.Align.CENTER);
             msgPaint.setFakeBoldText(true);
             msgBgPaint = fill(0xCC000000);
         }
-        String s = messageText.toString();
         float cx = w / 2f;
+        float lineH = dp(22);
         float cy = gameAreaHeight - dp(28);
-        float tw = msgPaint.measureText(s);
-        rectF.set(cx - tw / 2f - dp(10), cy - dp(17), cx + tw / 2f + dp(10), cy + dp(6));
-        canvas.drawRoundRect(rectF, dp(10), dp(10), msgBgPaint);
-        canvas.drawText(s, cx, cy, msgPaint);
+        float maxTextW = Math.max(dp(40), w - dp(24) - dp(20));
+        for (int i = 0; i < n; i++) {
+            MsgEntry e = tray[i];                        // 0 = newest, drawn lowest
+            float y = cy - i * lineH;
+            if (y - dp(18) < statusHeight + dp(2)) break;   // never ride up into the HUD
+            String s = e.text;
+            if (e.repeat > 1) s = s + "  \u00D7" + e.repeat;
+            float ts = Math.max(dp(11), dp(15) * (1f - 0.1f * i));
+            msgPaint.setTextSize(ts);
+            while (ts > dp(10) && msgPaint.measureText(s) > maxTextW) {
+                ts *= 0.94f;
+                msgPaint.setTextSize(ts);
+            }
+            float tw = Math.min(msgPaint.measureText(s), maxTextW);
+            int alpha = Math.max(96, 235 - i * 70);
+            msgPaint.setColor((messageColor(e.kind) & 0x00FFFFFF) | (alpha << 24));
+            msgBgPaint.setAlpha(Math.max(90, 204 - i * 50));
+            rectF.set(cx - tw / 2f - dp(10), y - dp(17), cx + tw / 2f + dp(10), y + dp(6));
+            canvas.drawRoundRect(rectF, dp(10), dp(10), msgBgPaint);
+            int save = canvas.save();
+            canvas.clipRect(rectF);
+            canvas.drawText(s, cx, y, msgPaint);
+            canvas.restoreToCount(save);
+        }
     }
 
     private void drawVignette(Canvas canvas, int w) {
@@ -1266,6 +1410,7 @@ public class GameView extends View {
         synchronized (buttonLock) {
             for (int i = 0; i < 11; i++) {
                 Rect rc = equipmentSlots[i];
+                if (i == 10) { drawArtifactSlot(canvas, rc, inv, rad); continue; }
                 Equipment eq = (inv != null) ? inv.getEquipped(SLOT_TYPES[i]) : null;
                 boolean filled = eq != null;
 
@@ -1281,6 +1426,32 @@ public class GameView extends View {
                             rc.centerY() - g.getHeight() / 2f, null);
                 }
             }
+        }
+    }
+
+    /** 2x2 Prism Shard block: glyph centred, one pip per equipped shard (up to 3). */
+    private void drawArtifactSlot(Canvas canvas, Rect rc, InventorySystem inv, float rad) {
+        int pieces = (inv != null) ? inv.getArtifactCount() : 0;
+        boolean filled = pieces > 0;
+
+        canvas.drawRoundRect(rc.left, rc.top, rc.right, rc.bottom, rad, rad,
+                slotPressed[10] ? slotPressedPaint : (filled ? slotPaint : emptySlotPaint));
+        borderPaint.setColor(filled ? COL_BORDER_SLOT : 0x444444);
+        canvas.drawRoundRect(rc.left, rc.top, rc.right, rc.bottom, rad, rad, borderPaint);
+
+        float pipR = Math.max(dp(2f), rc.height() * 0.055f);
+        float pipsReserve = pipR * 2f + dp(6f);
+        Bitmap g = glyph(SLOT_EMOJI[10], rc.height() * 0.52f);
+        canvas.drawBitmap(g, rc.centerX() - g.getWidth() / 2f,
+                rc.centerY() - pipsReserve / 2f - g.getHeight() / 2f,
+                filled ? null : artifactDimPaint);
+
+        float step = pipR * 3f;
+        float x0 = rc.centerX() - step;
+        float cy = rc.bottom - pipR - dp(4f);
+        for (int i = 0; i < 3; i++) {
+            canvas.drawCircle(x0 + i * step, cy, pipR,
+                    i < pieces ? artifactPipOnPaint : artifactPipOffPaint);
         }
     }
 
@@ -1411,8 +1582,7 @@ public class GameView extends View {
                     case 1: if (listener != null) listener.onInventoryRequested(); break;
                     case 2:
                         showFullMap = !showFullMap;
-                        Toast.makeText(getContext(), showFullMap ? "Full Map ON" : "Normal View",
-                                Toast.LENGTH_SHORT).show();
+                        showMessage(showFullMap ? "Full Map ON" : "Normal View");
                         break;
                     case 3: if (listener != null) listener.onStairsRequested(); break;
                     case 4: if (listener != null) listener.onSaveRequested(); break;
@@ -1437,8 +1607,7 @@ public class GameView extends View {
         if (BuildConfig.DEBUG && btnDebugMode.contains(xi, yi)) {
             synchronized (buttonLock) { debugModeActive = !debugModeActive; }
             if (listener != null) listener.onToggleDebugMode();
-            Toast.makeText(getContext(), debugModeActive ? "Debug Mode ON" : "Debug Mode OFF",
-                    Toast.LENGTH_SHORT).show();
+            showMessage(debugModeActive ? "Debug Mode ON" : "Debug Mode OFF");
             return;
         }
 
@@ -1455,6 +1624,9 @@ public class GameView extends View {
                 return;
             }
         }
+
+        // Message tray: a tap opens the log instead of walking the player.
+        if (isMessageTrayTap(xi, yi)) { showMessageLogDialog(); return; }
 
         // Tap to move
         if (y >= statusHeight && y < gameAreaHeight) {
@@ -1506,8 +1678,7 @@ public class GameView extends View {
         autoExploreOn = true;
         autoExploreSteps = 0;
         autoExploreFresh = true;
-        Toast.makeText(getContext(), "Auto-explore ON",
-                Toast.LENGTH_SHORT).show();
+        showMessage("Auto-explore ON");
         scheduleAutoExploreTick();
         invalidate();
     }
@@ -1545,7 +1716,7 @@ public class GameView extends View {
             autoExploreTick = null;
         }
         if (toast && msg != null && getContext() != null) {
-            Toast.makeText(getContext(), msg, Toast.LENGTH_SHORT).show();
+            showMessage(msg);
         }
         invalidate();
     }
@@ -1745,8 +1916,7 @@ public class GameView extends View {
                 return;
             }
             if (tile == Dungeon.TILE_STAIRS) {
-                Toast.makeText(getContext(), "Standing on stairs — tap 🚪 to descend",
-                        Toast.LENGTH_LONG).show();
+                showMessage("Stairs found — tap 🚪 to descend");
             }
         } else {
             char bump = d.getTile(newX, newY);

@@ -302,7 +302,7 @@ public class Game {
     }
 
     public Player getPlayer() { return player; }
-        public void setPlayer(Player player) {
+    public void setPlayer(Player player) {
         if (player != null) {
             this.player = player;
             ensurePlayerOnWalkableTile();
@@ -379,7 +379,7 @@ public class Game {
      * Restores an exact floor snapshot: floor number, full tile map (incl. stairs),
      * and stairs coordinates. Called from MainActivity after loading the autosave.
      */
-        public void restoreFloorState(int floor, char[][] map, int sx, int sy) {
+    public void restoreFloorState(int floor, char[][] map, int sx, int sy) {
         if (dungeonManager != null) {
             dungeonManager.setCurrentFloor(Math.max(1, floor));
         }
@@ -405,12 +405,9 @@ public class Game {
     }
 
     /**
-     * Restores the living-enemy list from a save. Absent enemies == defeated.
+     * Safety net after a restore: if the stairs tile is missing, regenerate it.
      */
-            /**
-             * Safety net after a restore: if the stairs tile is missing, regenerate it.
-             */
-            public void ensureStairs() {
+    public void ensureStairs() {
                 if (dungeon == null) return;
                 boolean valid = stairsX >= 0 && stairsY >= 0
                         && dungeon.getTile(stairsX, stairsY) == Dungeon.TILE_STAIRS;
@@ -422,7 +419,10 @@ public class Game {
                 }
             }
 
-        public void restoreEnemies(List<Enemy> savedEnemies) {
+    /**
+     * Restores the living-enemy list from a save. Absent enemies == defeated.
+     */
+    public void restoreEnemies(List<Enemy> savedEnemies) {
         if (enemies == null) return;
         enemies.clear();
         if (savedEnemies == null) return;
@@ -813,10 +813,16 @@ public class Game {
         }
     }
 
-        public boolean descendStairs() {
-        if (player == null || dungeon == null) return false;
+    public boolean descendStairs() { return descendStairs(true); }
 
-        if (player.getX() != stairsX || player.getY() != stairsY) {
+    /**
+     * @param requireStanding true  = must stand on the stairs tile (legacy)
+     *                        false = caller has verified the stairs are discovered
+     */
+    public boolean descendStairs(boolean requireStanding) {
+        if (player == null || dungeon == null || !isPlaying()) return false;
+        if (requireStanding && (player.getX() != stairsX || player.getY() != stairsY)) return false;
+        if (stairsX < 0 || stairsY < 0 || dungeon.getTile(stairsX, stairsY) != Dungeon.TILE_STAIRS) {
             return false;
         }
 

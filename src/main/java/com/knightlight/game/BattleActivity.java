@@ -164,6 +164,7 @@ public class BattleActivity extends AppCompatActivity {
 
         Battle.State state = battle.getState();
         boolean battleWon = state == Battle.State.VICTORY;
+        StringBuilder lootMsg = new StringBuilder();
 
         Log.d(TAG, "Battle result: " + state + " | Won=" + battleWon);
 
@@ -185,25 +186,29 @@ public class BattleActivity extends AppCompatActivity {
             Log.d(TAG, "Calling awardRewards with floor: " + actualFloor);
             combatSystem.awardRewards(player, actualFloor);
 
-            // FIXED: single loot-toast pass — each "Found" line shown once.
+            // Loot lines are collected into one message, shown inline on the main screen.
             List<String> log = combatSystem.getCombatLog();
             for (String entry : log) {
                 if (entry.contains("Found") || entry.contains("Prism")) {
-                    Toast.makeText(this, "💎 " + entry, Toast.LENGTH_LONG).show();
+                    String clean = entry.replace("\uD83D\uDC8E", "").trim();
+                    if (lootMsg.length() > 0) lootMsg.append("  \u2022  ");
+                    lootMsg.append(clean);
                 }
             }
 
             if (enemy.isBoss() && MainActivity.getInstance() != null) {
                 int nextFloor = actualFloor + 1;
                 Log.d(TAG, "🐉 BOSS DEFEATED! Stairs now lead to floor " + nextFloor);
-                Toast.makeText(this, "🐉 BOSS DEFEATED! Find the 🚪 stairs to descend to Floor "
-                        + nextFloor, Toast.LENGTH_LONG).show();
+                if (lootMsg.length() > 0) lootMsg.append("  \u2022  ");
+                lootMsg.append("\uD83D\uDC09 BOSS DEFEATED! Find the \uD83D\uDEAA stairs to descend to Floor ")
+                        .append(nextFloor);
             }
         } else if (!battleWon) {
             Log.d(TAG, "Defeat or flee: No rewards given");
         }
 
         Intent resultIntent = new Intent();
+        if (lootMsg.length() > 0) resultIntent.putExtra("lootMessage", lootMsg.toString());
         resultIntent.putExtra("enemyId", enemy.getId());
         resultIntent.putExtra("updatedPlayer", player);
         resultIntent.putExtra("battleWon", battleWon);
